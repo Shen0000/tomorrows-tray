@@ -1,0 +1,24 @@
+{
+  "name": "flashpoint",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "tsx scripts/x402-smoke.ts",
+    "orchestrator_test": "tsx scripts/orchestrator-test.ts",
+    "viz": "npx --yes serve -l 4173 ."
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@x402/core": "2.33.0",
+    "@x402/evm": "2.33.0",
+    "@x402/fetch": "2.33.0",
+    "dotenv": "^16.4.7",
+    "viem": "^2.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

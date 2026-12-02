@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Demographics · Flashpoint</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Source+Sans+3:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+    <style>
+      :root {
+        --ink: #1a2a24;
+        --muted: #4d6359;
+        --paper: rgba(255, 252, 247, 0.78);
+        --line: rgba(26, 42, 36, 0.12);
+        --accent: #0f766e;
+        --accent-2: #c45c26;
+        --good: #1f6b4a;
+        --bad: #9b2c2c;
+        --bar: #0f766e;
+        --bar-soft: #5f9e96;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: var(--ink);
+        font-family: "Source Sans 3", sans-serif;
+        background:
+          radial-gradient(1200px 600px at 10% -10%, #d7efe4 0%, transparent 55%),
+          radial-gradient(900px 500px at 100% 0%, #f3e0c8 0%, transparent 50%),
+          linear-gradient(165deg, #eef5f1 0%, #f7f1e8 48%, #e8eef2 100%);
+      }
+
+      main {
+        width: min(1120px, calc(100% - 2rem));
+        margin: 0 auto;
+        padding: 2.5rem 0 4rem;
+      }
+
+      .hero {
+        display: grid;
+        gap: 0.75rem;
+        margin-bottom: 2rem;
+        animation: rise 0.7s ease both;
+      }
+
+      .eyebrow {
+        font-size: 0.8rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-weight: 700;
+      }
+
+      h1 {
+        margin: 0;
+        font-family: "Fraunces", serif;
+        font-weight: 700;
+        font-size: clamp(2.2rem, 5vw, 3.4rem);
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+      }
+
+      .lede {
+        margin: 0;
+        max-width: 42rem;
+        color: var(--muted);
+        font-size: 1.05rem;
+      }
+
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0.85rem;
+        margin: 1.5rem 0 2rem;
+        animation: rise 0.8s ease both;
+        animation-delay: 0.08s;
+      }
+
+      .kpi {
+        padding: 1rem 1.1rem;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        backdrop-filter: blur(8px);
+      }
+
+      .kpi span {
+        display: block;
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        font-weight: 700;
+      }
+
+      .kpi strong {
+        display: block;
+        margin-top: 0.35rem;
+        font-family: "Fraunces", serif;
+        font-size: 1.55rem;
+        font-weight: 700;
+      }
+
+      .charts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+      }
+
+      section.panel {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        padding: 1.1rem 1.15rem 1.25rem;
+        backdrop-filter: blur(8px);
+        animation: rise 0.85s ease both;
+      }
+
+      section.panel h2 {
+        margin: 0 0 0.85rem;
+        font-family: "Fraunces", serif;
+        font-size: 1.2rem;
+        font-weight: 700;
+      }
+
+      .chart-wrap {
+        position: relative;
+        height: 260px;
+      }
+
+      .insights {
+        margin-top: 1rem;
+        display: grid;
+        gap: 1rem;
+      }
+
+      .insight-grid {
+        display: grid;
+        gap: 0.75rem;
+      }
+
+      .insight {
+        padding: 0.9rem 1rem;
+        border-left: 3px solid var(--accent);
+        background: rgba(255, 252, 247, 0.9);
+        border-top: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .insight[data-priority="medium"] {
+        border-left-color: var(--accent-2);
+      }
+
+      .insight h3 {
+        margin: 0 0 0.35rem;
+        font-size: 0.95rem;
+      }
+
+      .insight p {
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      .split {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1rem;
+      }
+
+      ul.plain {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 0.55rem;
+      }
+
+      ul.plain li {
+        padding: 0.65rem 0.75rem;
+        background: rgba(255, 252, 247, 0.95);
+        border: 1px solid var(--line);
+        line-height: 1.4;
+      }
+
+      ul.plain.agree li {
+        border-left: 3px solid var(--good);
+      }
+
+      ul.plain.disagree li {
+        border-left: 3px solid var(--bad);
+      }
+
+      .meta {
+        margin-top: 1.5rem;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .error {
+        padding: 1rem;
+        border: 1px solid #c45c26;
+        background: #fff4ec;
+      }
+
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translateY(12px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @media (max-width: 860px) {
+        .kpis,
+        .charts,
+        .split {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="app">
+        <p class="lede">Loading demographics…</p>
+      </div>
+    </main>
+    <script>
+      const LABELS = {
+        under18: "Under 18",
+        age18to24: "18–24",
+        age25to34: "25–34",
+        age35to44: "35–44",
+        age45to54: "45–54",
+        age55to64: "55–64",
+        age65to74: "65–74",
+        age75andOver: "75+",
+        white: "White",
+        blackOrAfricanAmerican: "Black / African American",
+        americanIndianAndAlaskaNative: "American Indian / Alaska Native",
+        asian: "Asian",
+        nativeHawaiianAndPacificIslander: "Native Hawaiian / Pacific Islander",
+        otherRace: "Other race",
+        twoOrMoreRaces: "Two or more races",
+        hispanicOrLatino: "Hispanic / Latino",
+        male: "Male",
+        female: "Female",
+        lessThanHighSchool: "Less than HS",
+        highSchoolGraduate: "High school",
+        someCollege: "Some college",
+        associateDegree: "Associate",
+        bachelorsDegree: "Bachelor's",
+        graduateDegree: "Graduate",
+        lessThan10k: "< $10k",
+        _10kTo15k: "$10–15k",
+        _15kTo25k: "$15–25k",
+        _25kTo35k: "$25–35k",
+        _35kTo50k: "$35–50k",
+        _50kTo75k: "$50–75k",
+        _75kTo100k: "$75–100k",
+        _100kTo150k: "$100–150k",
+        _150kTo200k: "$150–200k",
+        _200kOrMore: "$200k+",
+      };
+
+      const SKIP = new Set([
+        "totalPopulation",
+        "totalPopulation25AndOver",
+        "totalHouseholds",
+        "medianAge",
+        "medianHouseholdIncome",
+        "meanHouseholdIncome",
+      ]);
+
+      const fmt = new Intl.NumberFormat("en-US");
+      const money = new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 0,
+      });
+
+      function entriesFrom(obj) {
+        return Object.entries(obj)
+          .filter(([k, v]) => !SKIP.has(k) && typeof v === "number")
+          .map(([k, v]) => ({ key: k, label: LABELS[k] || k, value: v }));
+      }
+
+      function pct(part, whole) {
+        if (!whole) return "0%";
+        return `${((100 * part) / whole).toFixed(1)}%`;
+      }
+
+      function chartColors(n) {
+        const base = ["#0f766e", "#1d4e89", "#c45c26", "#5f9e96", "#8b5e34", "#355c4a", "#b08968", "#2a6f97", "#7a4e2d", "#3d5a80"];
+        return Array.from({ length: n }, (_, i) => base[i % base.length]);
+      }
+
+      function makeBar(canvas, rows, horizontal = true) {
+        const labels = rows.map((r) => r.label);
+        const data = rows.map((r) => r.value);
+        return new Chart(canvas, {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [
+              {
+                data,
+                backgroundColor: chartColors(data.length),
+                borderWidth: 0,
+                borderRadius: 2,
+              },
+            ],
+          },
+          options: {
+            indexAxis: horizontal ? "y" : "x",
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) => fmt.format(ctx.raw),
+                },
+              },
+            },
+            scales: {
+              x: {
+                grid: { color: "rgba(26,42,36,0.08)" },
+                ticks: {
+                  color: "#4d6359",
+                  callback: (v) => (horizontal ? fmt.format(v) : v),
+                },
+              },
+              y: {
+                grid: { display: !horizontal, color: "rgba(26,42,36,0.08)" },
+                ticks: { color: "#4d6359" },
+              },
+            },
+          },
+        });
+      }
+
+      function parsePayload(raw) {
+        const structured = raw.structuredContent ?? raw;
+        const result = structured.result ?? structured;
+        return {
+          demographics: result.demographics,
+          metadata: result.metadata,
+          aiInsights: result.aiInsights,
+          title: result.artifact?.title,
+          summary: result.artifact?.summary,
+          completedAt: structured.completed_at,
+          durationMs: structured.duration_ms,
+        };
+      }
+
+      async function load() {
+        const app = document.getElementById("app");
+        try {
+          const res = await fetch("/artifacts/demographics.json", { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const raw = await res.json();
+          const data = parsePayload(raw);
+          const d = data.demographics;
+          const meta = data.metadata || {};
+          const census = d.metadata || {};
+
+          app.innerHTML = `
+            <header class="hero">
+              <div class="eyebrow">Flashpoint · Census demographics</div>
+              <h1>${data.title || meta.location || "Demographics"}</h1>
+              <p class="lede">
+                ${data.summary || ""}
+                · ${census.source || meta.source || "Census"}
+                ${census.year ? `(${census.year}` : ""}${census.surveyType ? ` · ${census.surveyType}` : ""}${census.year ? ")" : ""}
+              </p>
+            </header>
+
+            <div class="kpis">
+              <div class="kpi"><span>Population</span><strong>${fmt.format(d.age.totalPopulation)}</strong></div>
+              <div class="kpi"><span>Median age</span><strong>${d.age.medianAge}</strong></div>
+              <div class="kpi"><span>Median HH income</span><strong>${money.format(d.income.medianHouseholdIncome)}</strong></div>
+              <div class="kpi"><span>Households</span><strong>${fmt.format(d.income.totalHouseholds)}</strong></div>
+            </div>
+
+            <div class="charts">
+              <section class="panel">
+                <h2>Age</h2>
+                <div class="chart-wrap"><canvas id="ageChart"></canvas></div>
+              </section>
+              <section class="panel">
+                <h2>Race & ethnicity</h2>
+                <div class="chart-wrap"><canvas id="raceChart"></canvas></div>
+              </section>
+              <section class="panel">
+                <h2>Education (25+)</h2>
+                <div class="chart-wrap"><canvas id="eduChart"></canvas></div>
+              </section>
+              <section class="panel">
+                <h2>Household income</h2>
+                <div class="chart-wrap"><canvas id="incomeChart"></canvas></div>
+              </section>
+            </div>
+
+            <section class="panel" style="margin-top:1rem">
+              <h2>Gender</h2>
+              <p class="lede" style="margin:0">
+                Male ${fmt.format(d.gender.male)} (${pct(d.gender.male, d.gender.totalPopulation)})
+                · Female ${fmt.format(d.gender.female)} (${pct(d.gender.female, d.gender.totalPopulation)})
+              </p>
+              <div class="chart-wrap" style="height:120px;margin-top:0.75rem"><canvas id="genderChart"></canvas></div>
+            </section>
+
+            <div class="insights">
+              <section class="panel">
+                <h2>AI insights</h2>
+                <div class="insight-grid" id="insightList"></div>
+              </section>
+              <div class="split">
+                <section class="panel">
+                  <h2>Likely agrees with</h2>
+                  <ul class="plain agree" id="agreeList"></ul>
+                </section>
+                <section class="panel">
+                  <h2>Likely disagrees with</h2>
+                  <ul class="plain disagree" id="disagreeList"></ul>
+                </section>
+              </div>
+            </div>
+
+            <p class="meta">
+              Query: <code>${d.location?.query || "—"}</code>
+              · Confidence: ${meta.confidence || "—"}
+              · Response ${meta.responseTime ? (meta.responseTime / 1000).toFixed(1) + "s" : "—"}
+              ${data.completedAt ? ` · Completed ${new Date(data.completedAt).toLocaleString()}` : ""}
+            </p>
+          `;
+
+          makeBar(document.getElementById("ageChart"), entriesFrom(d.age));
+          makeBar(document.getElementById("raceChart"), entriesFrom(d.race));
+          makeBar(document.getElementById("eduChart"), entriesFrom(d.education));
+          makeBar(document.getElementById("incomeChart"), entriesFrom(d.income), false);
+
+          makeBar(
+            document.getElementById("genderChart"),
+            entriesFrom(d.gender),
+            true,
+          );
+
+          const insights = data.aiInsights?.insightsList || [];
+          document.getElementById("insightList").innerHTML = insights
+            .map(
+              (i) => `
+              <article class="insight" data-priority="${i.priority || "medium"}">
+                <h3>${i.category} <span class="eyebrow" style="display:inline;margin-left:0.4rem">${i.priority || ""}</span></h3>
+                <p>${i.insight}</p>
+              </article>`,
+            )
+            .join("");
+
+          document.getElementById("agreeList").innerHTML = (data.aiInsights?.agreesWithList || [])
+            .map((t) => `<li>${t}</li>`)
+            .join("");
+          document.getElementById("disagreeList").innerHTML = (
+            data.aiInsights?.disagreesWithList || []
+          )
+            .map((t) => `<li>${t}</li>`)
+            .join("");
+        } catch (err) {
+          app.innerHTML = `<div class="error"><strong>Could not load demographics.</strong><br/>Run <code>npm run viz</code> from the repo root so <code>/artifacts/demographics.json</code> is served.<br/><br/>${String(err)}</div>`;
+        }
+      }
+
+      load();
+    </script>
+  </body>
+</html>
