@@ -3,7 +3,9 @@
 import { fetchApi, logApiResult } from "@/lib/browserApi";
 import type { FlashpointToolResultSummary } from "@/lib/researchTypes";
 import { useState, useTransition } from "react";
+import { MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SurveyCardHeader } from "./SurveyCardHeader";
 
 type Action = "pulse_survey";
 
@@ -67,36 +69,23 @@ export function CopilotPanel({ mode, onResult }: Props) {
   }
 
   return (
-    <section className="space-y-4" aria-labelledby="copilot-heading">
-      <div>
-        <h2
-          id="copilot-heading"
-          className="font-[family-name:var(--font-fraunces)] text-2xl text-ink"
-        >
-          Pulse survey
-        </h2>
-        <p className="mt-1 text-sm text-ink-muted">
-          {mode === "local"
-            ? "Live pulse is disabled. Use Open research for a $0 plan."
-            : mode === "mock"
-              ? "Uses a local Flashpoint fixture."
-              : "Design + publish a counter QR pulse from today’s waste (≤ $2.00)."}
-        </p>
-      </div>
+    <section className="workspace-card grid content-start gap-4" aria-labelledby="copilot-heading">
+      <SurveyCardHeader id="copilot-heading" title="Pulse survey" icon={MessageSquare}>
+        {mode === "local"
+          ? "Live pulse is disabled. Use Open research for a $0 plan."
+          : mode === "mock"
+            ? "Generate a demo survey using sample data at no cost."
+            : "Create a short customer survey based on today’s waste for up to $2.00."}
+      </SurveyCardHeader>
 
       <Button
         type="button"
         disabled={pending || mode === "local"}
         onClick={run}
         data-testid="copilot-pulse_survey"
-        className="justify-start sm:max-w-xs"
+        className="w-fit"
       >
-        <span className="flex flex-col items-start gap-0.5 text-left">
-          <span>{pending ? "Working…" : "Generate pulse survey"}</span>
-          <span className="text-[11px] font-normal opacity-80">
-            {mode === "paid" ? "From today's waste · ≤ $2.00" : mode === "mock" ? "Demo fixture · $0" : "Live credentials required"}
-          </span>
-        </span>
+        {pending ? "Working…" : "Generate pulse survey"}
       </Button>
 
       {result ? (

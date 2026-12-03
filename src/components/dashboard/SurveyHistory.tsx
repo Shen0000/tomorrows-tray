@@ -3,6 +3,7 @@
 import { fetchApi, logApiResult } from "@/lib/browserApi";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { QrModal } from "@/components/dashboard/QrModal";
+import { SurveyResponses } from "@/components/research/SurveyResponses";
 import { Button } from "@/components/ui/button";
 import type { SurveyHistoryItem, SurveyHistoryPage, SurveySyncResult } from "@/lib/surveyTypes";
 
@@ -61,7 +62,7 @@ export function SurveyHistory() {
             Survey history
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            Active and past Flashpoint surveys. Sync pulls public-link responses via MCP.
+            View active and past surveys. Sync to fetch the latest public-link responses.
           </p>
         </div>
         <Button type="button" size="sm" disabled={busy} onClick={syncAll} data-testid="sync-all-surveys">
@@ -149,27 +150,7 @@ function SurveyRow({
               </Button>
             </div>
           ) : null}
-          {survey.syncedAt ? (
-            <p className="text-ink-muted">
-              Last synced <time dateTime={survey.syncedAt}>{survey.syncedAt.slice(0, 10)}</time>
-            </p>
-          ) : (
-            <p className="text-ink-muted">Not synced yet.</p>
-          )}
-          {survey.frequencies.length ? (
-            <dl className="space-y-2">
-              {survey.frequencies.map(({ question, total, answers }, index) => (
-                <div key={index}>
-                  <dt className="font-medium">{question}{total === null ? "" : ` (n=${total})`}</dt>
-                  <dd className="text-ink-muted">
-                    {answers.map(({ label, count }) => `${label}: ${count}`).join(" · ") || "No answers yet"}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="text-ink-muted">No frequency data yet. Use Sync all responses.</p>
-          )}
+          <SurveyResponses {...survey} />
         </div>
       ) : null}
     </li>

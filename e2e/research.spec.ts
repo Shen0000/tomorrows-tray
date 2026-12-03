@@ -40,7 +40,20 @@ test("approves a Flashpoint demo survey and shows its QR and synced responses", 
   await page.getByRole("tab", { name: "Insights" }).click();
   await page.getByRole("button", { name: "Sync all responses" }).click();
   await expect(page.getByText(/Synced \d+\/\d+ survey/)).toBeVisible();
-  await expect(page.getByRole("button", { name: new RegExp(question.slice(0, -1)) })).toContainText("4 responses");
+  const results = page.getByRole("button", { name: new RegExp(question.slice(0, -1)) });
+  await expect(results).toContainText("4 responses");
+  await results.click();
+  const insightsResponses = page.getByRole("list", { name: "Responses by question" });
+  await expect(insightsResponses.getByRole("listitem")).toContainText("Would you come back later for your first choice?");
+  await expect(insightsResponses.getByText("Yes", { exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("tab", { name: "Research" }).click();
+  await card.getByRole("button", { name: new RegExp(question.slice(0, -1)) }).click();
+  const historyResponses = card.getByRole("list", { name: "Responses by question" });
+  await expect(historyResponses.getByRole("listitem")).toContainText("4 responses");
+  await expect(historyResponses.getByText("3", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
 test("resumes an already-paid research job instead of creating another survey", async ({ page }) => {

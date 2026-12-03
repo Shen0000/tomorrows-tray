@@ -37,7 +37,7 @@ export function ActionItems({ data, onRefresh }: Props) {
             Top action items
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            Auto-generated from today’s waste and latest survey evidence.
+            Based on today’s waste logs and the latest survey responses.
             {data?.generatedAt
               ? ` Updated ${new Date(data.generatedAt).toLocaleString()}.`
               : null}
@@ -58,9 +58,14 @@ export function ActionItems({ data, onRefresh }: Props) {
       {!data?.items?.length ? (
         <p className="text-sm text-ink-muted">No action items yet.</p>
       ) : (
-        <ol className="list-decimal space-y-2 pl-5 text-sm text-ink" data-testid="action-items-list">
-          {data.items.map((item) => (
-            <li key={item}>{item}</li>
+        <ol role="list" className="space-y-2.5" data-testid="action-items-list">
+          {data.items.map((item, index) => (
+            <li key={index} className="flex items-start gap-3 rounded-2xl border border-line bg-oat px-3 py-3.5 sm:px-4">
+              <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-paper-deep text-xs font-bold text-forest tabular-nums">
+                {index + 1}
+              </span>
+              <span className="min-w-0 self-center text-sm leading-relaxed wrap-break-word text-ink">{item}</span>
+            </li>
           ))}
         </ol>
       )}

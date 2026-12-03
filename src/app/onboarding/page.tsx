@@ -15,16 +15,8 @@ export default async function OnboardingPage() {
 
   return (
     <main className="mx-auto max-w-3xl space-y-8 px-4 py-10 sm:px-6">
-      <header className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-sm uppercase tracking-widest text-teal">Tomorrow&apos;s Tray</p>
-          <h1 className="mt-2 font-[family-name:var(--font-fraunces)] text-4xl">
-            {shop ? "Shop settings" : "Set up your shop"}
-          </h1>
-        </div>
-        <UserButton />
-      </header>
       <OwnerSetup
+        accountControl={<UserButton />}
         initialShop={shop}
         initialDocuments={documents.map((document) => ({ ...document, createdAt: document.createdAt.toISOString() }))}
       />

@@ -1,8 +1,10 @@
 "use client";
 
 import { fetchApi, logApiResult } from "@/lib/browserApi";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { Brand } from "@/components/Brand";
 import { Button } from "@/components/ui/button";
 
 type ShopForm = {
@@ -26,9 +28,11 @@ const field = "mt-1 w-full rounded-md border border-line bg-white/80 px-3 py-2";
 export function OwnerSetup({
   initialShop,
   initialDocuments,
+  accountControl,
 }: {
   initialShop: ShopForm | null;
   initialDocuments: DocumentEntry[];
+  accountControl: ReactNode;
 }) {
   const [hasShop, setHasShop] = useState(Boolean(initialShop));
   const [documents, setDocuments] = useState(initialDocuments);
@@ -92,6 +96,22 @@ export function OwnerSetup({
 
   return (
     <>
+      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+        <div>
+          <Brand />
+          <h1 className="mt-3 font-display text-4xl tracking-tight text-forest">
+            {initialShop ? "Shop settings" : "Set up your shop"}
+          </h1>
+        </div>
+        <nav aria-label="Owner controls" className="flex items-center gap-3">
+          {hasShop ? (
+            <Link href="/dashboard" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-forest px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-forest-hover">
+              Open dashboard <ArrowRight aria-hidden="true" className="size-4" />
+            </Link>
+          ) : null}
+          {accountControl}
+        </nav>
+      </header>
       <form onSubmit={saveProfile} className="space-y-4 border-y border-line py-6">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm">Shop name
@@ -115,10 +135,7 @@ export function OwnerSetup({
         <label className="block text-sm">Menu items (one per line)
           <textarea name="menu" className={field} rows={4} defaultValue={initialShop?.menuItems.join("\n")} required />
         </label>
-        <div className="flex flex-wrap items-center gap-4">
-          <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save shop profile"}</Button>
-          {hasShop ? <Link href="/dashboard" className="text-sm text-teal underline">Open dashboard</Link> : null}
-        </div>
+        <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save shop profile"}</Button>
         {profileFeedback ? <p role="status" className="text-sm">{profileFeedback}</p> : null}
       </form>
 

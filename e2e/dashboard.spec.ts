@@ -5,12 +5,20 @@ const surveyUrl = "https://app.flashpoint.ai/s/surv_pulse_demo_001";
 test("logs waste, publishes a QR survey, emails, and syncs insights", async ({ page }) => {
   await page.goto("/dashboard");
   await page.getByTestId("tab-ops").click();
+  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  await expect(overview.getByText("QR responses", { exact: true })).toBeVisible();
+  await expect(overview.getByText("Email responses", { exact: true })).toHaveCount(0);
   await page.getByTestId("quick-log-status-LEFTOVER").click();
   await page.getByTestId("quick-log-qty").fill("3");
   await page.getByTestId("quick-log-submit").click();
   await expect(page.getByTestId("quick-log-ok")).toContainText("Logged 3× Croissant leftover");
+  const addedLog = page.getByRole("region", { name: "Today’s logs" }).getByRole("listitem").filter({ hasText: "3×" });
+  const deleteLog = addedLog.getByRole("button", { name: "Delete" });
+  await expect(deleteLog).toHaveCSS("background-color", "rgb(163, 63, 44)");
 
   await page.getByTestId("tab-research").click();
+  await expect(page.getByRole("region", { name: "Pulse survey" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Survey QR" })).toBeVisible();
   await page.getByTestId("copilot-pulse_survey").click();
   const modal = page.getByTestId("qr-modal");
   const link = modal.getByRole("link", { name: "Open pulse survey" });
@@ -29,7 +37,12 @@ test("logs waste, publishes a QR survey, emails, and syncs insights", async ({ p
   await page.getByTestId("tab-insights").click();
   await page.getByTestId("sync-all-surveys").click();
   await expect(page.getByText(/Synced \d+\/\d+ survey/)).toBeVisible();
-  await expect(page.getByTestId("action-items-list")).toBeVisible();
+  await expect(page.getByTestId("action-items-list").getByRole("listitem")).not.toHaveCount(0);
+
+  await page.getByTestId("tab-ops").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await deleteLog.click();
+  await expect(addedLog).toHaveCount(0);
 });
 
 test("claim page explains promos are disabled", async ({ page }) => {
