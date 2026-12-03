@@ -117,8 +117,7 @@ async function drainConfirmGates(opts: {
   let conversationId: string | null = opts.conversationId;
   let chargedUsdc = 0;
   let surveyId = opts.surveyId ?? extractSurveyIdFromText(content);
-  // One paid confirm turn after build — avoid a third $0.50 retry when Turn 2 should finish publish.
-  const maxConfirms = opts.maxConfirms ?? 1;
+  const maxConfirms = opts.maxConfirms ?? 3;
 
   for (let i = 0; i < maxConfirms; i++) {
     if (!needsFlashpointConfirm(latest)) {
@@ -245,7 +244,14 @@ type ToolOutput = {
 
 export type ScopedTools = {
   names: string[];
-  inputFor: (name: string, completed: readonly ToolOutput[]) => Record<string, unknown> | null;
+  /**
+   * Return a forced tool input, or `"claude"` to accept the model’s args (follow-up calls),
+   * or `null` to reject the call.
+   */
+  inputFor: (
+    name: string,
+    completed: readonly ToolOutput[],
+  ) => Record<string, unknown> | "claude" | null;
 };
 
 export type RunFlashpointOrchestratorOptions = {
@@ -253,6 +259,8 @@ export type RunFlashpointOrchestratorOptions = {
   userGoal: string;
   maxBudgetUsdc: number;
   maxSteps: number;
+  /** Auto-confirm rounds after each tool_survey gate. Default 3. */
+  maxConfirms?: number;
   /** Defaults to process.env.ANTHROPIC_API_KEY */
   anthropicApiKey?: string;
   /** Optional override; defaults to WALLET_PRIVATE_KEY via FlashpointMCPClient */
@@ -401,10 +409,7 @@ export async function runFlashpointOrchestrator(
     for (const toolUse of toolUses) {
       let input = asToolInput(toolUse.input);
       if (opts.scopedTools) {
-        const scopedInput = !scopedCalls.has(toolUse.name) && opts.scopedTools.names.includes(toolUse.name)
-          ? opts.scopedTools.inputFor(toolUse.name, toolOutputs)
-          : null;
-        if (!scopedInput) {
+        if (!opts.scopedTools.names.includes(toolUse.name)) {
           toolResults.push({
             type: "tool_result",
             tool_use_id: toolUse.id,
@@ -413,8 +418,20 @@ export async function runFlashpointOrchestrator(
           });
           continue;
         }
+        const scopedInput = opts.scopedTools.inputFor(toolUse.name, toolOutputs);
+        if (scopedInput === null) {
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: toolUse.id,
+            content: "This call is outside the current research action.",
+            is_error: true,
+          });
+          continue;
+        }
+        if (scopedInput !== "claude") {
+          input = scopedInput;
+        }
         scopedCalls.add(toolUse.name);
-        input = scopedInput;
       }
 
       // Help multi-turn confirmations: if Claude forgot conversation_id but we have one, inject it for known threaded tools.
@@ -483,6 +500,7 @@ export async function runFlashpointOrchestrator(
               extractSurveyIdFromText(result.content),
             onStepLog,
             step: stepsUsed,
+            maxConfirms: opts.maxConfirms,
             allowEmailSendConfirm: opts.allowEmailSendConfirm,
           });
 

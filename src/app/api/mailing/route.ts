@@ -18,6 +18,7 @@ const saveSchema = z.object({
 const prepareSchema = z.object({
   action: z.literal("prepare"),
   emails: mailingEmailsSchema,
+  surveyId: z.string().min(6).max(128),
 });
 
 const confirmSchema = z.object({
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
     }
 
     if (body.action === "prepare") {
-      const result = await prepareSurveyEmailSend(shop.id, body.emails);
+      const result = await prepareSurveyEmailSend(shop.id, body.emails, body.surveyId);
       if (!result.ok) {
         const status =
           result.code === "PAID_RESEARCH_DISABLED"

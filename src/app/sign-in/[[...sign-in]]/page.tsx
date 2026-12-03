@@ -11,7 +11,7 @@ export default function SignInPage() {
         <SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" fallbackRedirectUrl="/dashboard" />
       ) : (
         <div className="space-y-3">
-          <h1 className="font-[family-name:var(--font-fraunces)] text-3xl">ShelfPulse sign-in</h1>
+          <h1 className="font-[family-name:var(--font-fraunces)] text-3xl">Tomorrow&apos;s Tray sign-in</h1>
           <p>Configure Clerk to sign in to your shop.</p>
           <Link href="/" className="text-teal underline">Return home</Link>
         </div>

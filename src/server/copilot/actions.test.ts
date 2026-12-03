@@ -107,7 +107,7 @@ describe("copilot actions with mocked orchestrator", () => {
     expect(result.publicLinkUrl).toContain("surv_merge_001");
   });
 
-  it("passes a Flashpoint tool brief without ShelfPulse system instructions", async () => {
+  it("passes a Flashpoint tool brief without Tomorrow's Tray system instructions", async () => {
     let toolBrief: string | undefined;
     let systemPrompt: string | undefined;
     setResearchRunner(async (opts) => {
@@ -117,10 +117,10 @@ describe("copilot actions with mocked orchestrator", () => {
     });
 
     await runDemoAction("pulse_survey");
-    expect(systemPrompt).toContain("You are ShelfPulse");
+    expect(systemPrompt).toContain("You are Tomorrow's Tray");
     expect(toolBrief).toBeTruthy();
-    expect(toolBrief).not.toContain("You are ShelfPulse");
-    expect(toolBrief).toContain("complete redirect exactly to:");
+    expect(toolBrief).not.toContain("You are Tomorrow's Tray");
+    expect(toolBrief).toContain("completion redirect / promo claim URL");
   });
 
   it("keeps DRAFT when REST is denied and Claude does not confirm LIVE", async () => {

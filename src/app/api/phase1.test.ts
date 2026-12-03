@@ -106,23 +106,17 @@ describe("Phase 1 owner access", () => {
     expect((await findOwnedShop("user_migration_owner"))?.id).toBe(seed.id);
   });
 
-  it("binds public claims to the campaign and cashier redemption to the owner", async () => {
+  it("keeps survey ownership exclusive and retires promo claim/redeem", async () => {
     signIn("user_claim_owner");
     await saveShop(json("shop", profile));
     const owner = (await findOwnedShop("user_claim_owner"))!;
-    const campaign = await upsertLiveCampaign({
+    await upsertLiveCampaign({
       shopId: owner.id,
       surveyId: MOCK_SURVEY_ID,
       publicLinkUrl: "https://flashpoint.ai/s/pulse",
-      claimKey: "test_campaign_ownership_key",
     });
-    const claimRequest = (key?: string) => json("claim", { response_id: MOCK_RESPONSE_ID, campaign: key });
-    signIn(null);
-    expect((await postClaim(claimRequest())).status).toBe(404);
-    expect((await postClaim(claimRequest("incorrect_campaign_key"))).status).toBe(404);
-    const issued = await postClaim(claimRequest(campaign.claimKey!));
-    expect(issued.status).toBe(200);
-    const { promoCode } = await issued.json();
+    expect((await postClaim(json("claim", { response_id: MOCK_RESPONSE_ID }))).status).toBe(410);
+    expect((await postRedeem(json("redeem", { promoCode: "SP-DEADBEEF0001" }))).status).toBe(410);
 
     signIn("user_other_cashier");
     await saveShop(json("shop", { ...profile, name: "Different Bakery" }));
@@ -139,10 +133,15 @@ describe("Phase 1 owner access", () => {
       sourceType: "QR_REAL",
       rawJson: JSON.stringify({ totalResponses: 95, buckets: [] }),
     });
-    expect((await postRedeem(json("redeem", { promoCode }))).status).toBe(409);
+    await upsertAnalyticsSnapshot({
+      shopId: owner.id,
+      surveyId: MOCK_SURVEY_ID,
+      panelId: "open",
+      sourceType: "QR_REAL",
+      rawJson: JSON.stringify({ total_responses: 1, frequencies: [] }),
+    });
 
     signIn("user_claim_owner");
     expect((await (await getDashboard()).json()).metrics.qrResponses).toBe(1);
-    expect((await postRedeem(json("redeem", { promoCode }))).status).toBe(200);
   });
 });

@@ -6,7 +6,7 @@ import { getLatestSnapshotPair, parseFrequencies } from "../analytics";
 import { getActiveCampaign } from "../campaigns";
 import { prisma } from "../db";
 import { loadDocumentExcerpts } from "../documents";
-import { FlashpointRestAccessError, isPublishedSurvey } from "../flashpoint/surveyData";
+import { isPublishedSurvey } from "../flashpoint/surveyData";
 import { flashpointResearchMode } from "../researchPolicy";
 import type { ShopProfile } from "../shops";
 import {
@@ -22,7 +22,6 @@ import {
 import {
   FLASHPOINT_RUN_LIMIT_MS,
   FLASHPOINT_SURVEY_CALL_USDC,
-  REST_ACCESS_MESSAGE,
   flashpointStateSchema,
   initialFlashpointState,
   publishResearchSurvey,
@@ -75,10 +74,9 @@ function jobView(job: ResearchJob): ResearchJobView {
     flashpoint: flashpoint && {
       mode: flashpoint.mode,
       surveyUrl: status === "DONE" ? flashpoint.surveyUrl : null,
-      canSync: Boolean(job.surveyId && (status === "DONE" || status === "FAILED")),
+      canSync: false,
       canResume: eligibleWalletAction && status === "FAILED" && Boolean(flashpoint.conversationId),
-      canWalletSync: eligibleWalletAction && status === "DONE" &&
-        (flashpoint.restDenied || !process.env.FLASHPOINT_SURVEYS_BEARER_TOKEN),
+      canWalletSync: false,
       remainingUsdc: researchRemainingUsdc(job.spentUsdc),
       confirmedResponses: flashpoint.responses,
       syncedAt: flashpoint.syncedAt,
@@ -96,7 +94,9 @@ function isPastRunLimit(job: Pick<ResearchJob, "approvedAt">) {
 export async function createResearchJob(shop: ShopProfile, input: z.infer<typeof createResearchSchema>) {
   const mode = input.maxBudgetUsdc > 0 ? flashpointResearchMode() : null;
   if (input.maxBudgetUsdc > 0 && !mode) {
-    throw new ResearchUnavailableError("Configure the Flashpoint wallet to publish a survey.");
+    throw new ResearchUnavailableError(
+      "Configure the Flashpoint wallet and ANTHROPIC_API_KEY to publish a survey (or set MOCK_FLASHPOINT=1).",
+    );
   }
   const now = new Date();
   const cutoff = new Date(now.getTime() - WASTE_LOOKBACK_DAYS * 86_400_000);
@@ -255,7 +255,7 @@ async function approveFlashpointJob(job: ResearchJob, resume = false) {
       throw error;
     }
     progress = verified;
-    if (verified !== next) throw new Error("Flashpoint returned a survey already linked to ShelfPulse.");
+    if (verified !== next) throw new Error("Flashpoint returned a survey already linked to Tomorrow's Tray.");
   }
 
   let status: "DONE" | "FAILED" = "DONE";
@@ -267,24 +267,26 @@ async function approveFlashpointJob(job: ResearchJob, resume = false) {
       plan,
       surveyQuestions: result.surveyQuestions,
       mode,
+      priorSpentUsdc: job.spentUsdc,
       resume: resume ? progress : undefined,
       checkpoint,
     });
     try {
-      if (progress.state.restDenied && !process.env.FLASHPOINT_SURVEYS_BEARER_TOKEN) {
-        progress.state.message = REST_ACCESS_MESSAGE;
+      if (progress.state.mode === "mock") {
+        const synced = await syncResearchSurvey(job.shopId, progress.surveyId!, progress.state);
+        progress = {
+          ...progress,
+          spentUsdc: Number((progress.spentUsdc + synced.chargedUsdc).toFixed(6)),
+          state: { ...synced.state, restDenied: false },
+        };
       } else {
-        const state = await syncResearchSurvey(job.shopId, progress.surveyId!, progress.state);
-        progress = { ...progress, state: { ...state, restDenied: false } };
+        progress.state.message =
+          progress.state.message
+          ?? "Survey is live. Sync public-link responses from Insights → Sync all responses.";
       }
     } catch (error) {
       log.warn("research", "initial survey analytics unavailable", { jobId: job.id, error: String(error) });
-      if (error instanceof FlashpointRestAccessError) {
-        progress.state.restDenied = true;
-        progress.state.message = REST_ACCESS_MESSAGE;
-      } else {
-        progress.state.message = "The survey is live. Try syncing responses again shortly.";
-      }
+      progress.state.message = "The survey is live. Sync responses from Insights when ready.";
     }
   } catch (error) {
     status = "FAILED";
@@ -320,27 +322,26 @@ export async function refreshResearchJob(shopId: string, id: string) {
       (job.status === "RUNNING" && !isPastRunLimit(job))) {
     throw new ResearchUnavailableError("The survey is not ready to sync.");
   }
-  try {
-    if (job.status !== "DONE" && state.mode === "live" && !(await isPublishedSurvey(job.surveyId))) {
+  if (job.status !== "DONE" && state.mode === "live") {
+    try {
+      if (!(await isPublishedSurvey(job.surveyId))) {
+        throw new ResearchUnavailableError("Flashpoint reports that the survey is not active.");
+      }
+    } catch (error) {
+      if (error instanceof ResearchUnavailableError) throw error;
       throw new ResearchUnavailableError("Flashpoint reports that the survey is not active.");
     }
-    const refreshed = await syncResearchSurvey(shopId, job.surveyId, state);
-    return jobView(await prisma.researchJob.update({
-      where: { ...where, status: job.status, spentUsdc: job.spentUsdc },
-      data: {
-        status: "DONE",
-        finishedAt: job.finishedAt ?? new Date(),
-        flashpointJson: JSON.stringify({ ...refreshed, restDenied: false }),
-      },
-    }));
-  } catch (error) {
-    if (!(error instanceof FlashpointRestAccessError)) throw error;
-    await prisma.researchJob.updateMany({
-      where: { ...where, status: job.status, spentUsdc: job.spentUsdc },
-      data: { flashpointJson: JSON.stringify({ ...state, restDenied: true, message: REST_ACCESS_MESSAGE }) },
-    });
-    throw new ResearchUnavailableError(REST_ACCESS_MESSAGE);
   }
+  const refreshed = await syncResearchSurvey(shopId, job.surveyId, state);
+  return jobView(await prisma.researchJob.update({
+    where: { ...where, status: job.status, spentUsdc: job.spentUsdc },
+    data: {
+      status: "DONE",
+      spentUsdc: Number((job.spentUsdc + refreshed.chargedUsdc).toFixed(6)),
+      finishedAt: job.finishedAt ?? new Date(),
+      flashpointJson: JSON.stringify({ ...refreshed.state, restDenied: false }),
+    },
+  }));
 }
 
 export async function recoverResearchJob(

@@ -6,7 +6,7 @@ import { extractConversationId } from "./flashpoint/parse";
 import { reserveDemoBudget } from "./flashpoint/demoBudget";
 import { flashpointResearchMode } from "./researchPolicy";
 import { prisma } from "./db";
-import { getActiveCampaign } from "./campaigns";
+import { resolveShopSurvey } from "./surveys";
 
 /** Prepare = one tool_survey (~$0.50). */
 const EMAIL_SEND_BUDGET_USDC = 0.5;
@@ -200,16 +200,21 @@ function summarizeForOwner(content: string, fallback: string): string {
   return fallback;
 }
 
-export async function prepareSurveyEmailSend(shopId: string, emails: string[]): Promise<EmailSendResult> {
+export async function prepareSurveyEmailSend(
+  shopId: string,
+  emails: string[],
+  surveyId: string,
+): Promise<EmailSendResult> {
   const mode = flashpointResearchMode();
   if (!mode) {
     return { ok: false, error: "Configure Flashpoint to send survey emails.", code: "PAID_RESEARCH_DISABLED" };
   }
 
-  const campaign = await getActiveCampaign(shopId);
-  if (!campaign || campaign.status !== "LIVE") {
-    return { ok: false, error: "Publish a live pulse survey before emailing a list.", code: "NO_LIVE_SURVEY" };
+  const target = await resolveShopSurvey(shopId, surveyId);
+  if (!target?.publicLinkUrl) {
+    return { ok: false, error: "Choose a published survey from your history.", code: "NO_LIVE_SURVEY" };
   }
+  const campaign = target.source === "campaign" ? target.campaign : null;
 
   let recipients: string[];
   try {
@@ -225,7 +230,7 @@ export async function prepareSurveyEmailSend(shopId: string, emails: string[]): 
   if (mode === "mock") {
     return {
       ok: true,
-      surveyId: campaign.surveyId,
+      surveyId: target.surveyId,
       conversationId: "conv_email_mock_001",
       emailCount: recipients.length,
       message: `Ready to email ${recipients.length} address(es). Approve to send (demo).`,
@@ -249,13 +254,13 @@ export async function prepareSurveyEmailSend(shopId: string, emails: string[]): 
   }
   const client = new FlashpointMCPClient({
     maxBudgetUsdc: EMAIL_SEND_BUDGET_USDC,
-    clientName: "shelfpulse-email-send",
+    clientName: "tomorrows-tray-email-send",
     toolTimeoutMs: 610_000,
   });
 
   const result = await client.callTool("tool_survey", {
-    survey_id: campaign.surveyId,
-    brief: sendBrief(campaign.surveyId, recipients),
+    survey_id: target.surveyId,
+    brief: sendBrief(target.surveyId, recipients),
   });
 
   if (result.isError) {
@@ -271,18 +276,20 @@ export async function prepareSurveyEmailSend(shopId: string, emails: string[]): 
     // Unusual on prepare, but treat as done if the agent somehow sent without our confirm UI.
     const emailListId = extractEmailListId(result.content);
     const emailPanelId = extractPanelId(result.content) ?? emailListId;
-    await prisma.campaign.update({
-      where: { id: campaign.id },
-      data: {
-        emailListId: emailListId ?? campaign.emailListId,
-        emailPanelId: emailPanelId ?? campaign.emailPanelId,
-      },
-    });
+    if (campaign) {
+      await prisma.campaign.update({
+        where: { id: campaign.id },
+        data: {
+          emailListId: emailListId ?? campaign.emailListId,
+          emailPanelId: emailPanelId ?? campaign.emailPanelId,
+        },
+      });
+    }
     await saveShopMailingEmails(shopId, recipients);
     return {
       ok: true,
       sent: true,
-      surveyId: campaign.surveyId,
+      surveyId: target.surveyId,
       emailListId,
       emailPanelId,
       message: summarizeForOwner(result.content, `Sent to ${recipients.length} address(es).`),
@@ -308,7 +315,7 @@ export async function prepareSurveyEmailSend(shopId: string, emails: string[]): 
 
   log.info("mailing", "email send prepared", {
     shopId,
-    surveyId: campaign.surveyId,
+    surveyId: target.surveyId,
     emailCount: recipients.length,
     needsConfirm,
     spentUsdc: result.chargedUsdc,
@@ -316,7 +323,7 @@ export async function prepareSurveyEmailSend(shopId: string, emails: string[]): 
 
   return {
     ok: true,
-    surveyId: campaign.surveyId,
+    surveyId: target.surveyId,
     conversationId,
     emailCount: recipients.length,
     message: summarizeForOwner(
@@ -339,10 +346,11 @@ export async function confirmSurveyEmailSend(opts: {
     return { ok: false, error: "Configure Flashpoint to send survey emails.", code: "PAID_RESEARCH_DISABLED" };
   }
 
-  const campaign = await getActiveCampaign(opts.shopId);
-  if (!campaign || campaign.surveyId !== opts.surveyId) {
-    return { ok: false, error: "Live survey changed. Prepare the send again.", code: "SURVEY_MISMATCH" };
+  const target = await resolveShopSurvey(opts.shopId, opts.surveyId);
+  if (!target?.publicLinkUrl) {
+    return { ok: false, error: "Survey not found. Prepare the send again.", code: "SURVEY_MISMATCH" };
   }
+  const campaign = target.source === "campaign" ? target.campaign : null;
 
   let recipients: string[];
   try {
@@ -352,11 +360,13 @@ export async function confirmSurveyEmailSend(opts: {
   }
 
   if (mode === "mock") {
-    const emailListId = `el_mock_${campaign.id.slice(-8)}`;
-    await prisma.campaign.update({
-      where: { id: campaign.id },
-      data: { emailListId, emailPanelId: emailListId },
-    });
+    const emailListId = `el_mock_${target.id.slice(-8)}`;
+    if (campaign) {
+      await prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { emailListId, emailPanelId: emailListId },
+      });
+    }
     await saveShopMailingEmails(opts.shopId, recipients);
     return {
       ok: true,
@@ -371,7 +381,7 @@ export async function confirmSurveyEmailSend(opts: {
 
   const client = new FlashpointMCPClient({
     maxBudgetUsdc: EMAIL_CONFIRM_CLIENT_BUDGET_USDC,
-    clientName: "shelfpulse-email-confirm",
+    clientName: "tomorrows-tray-email-confirm",
     toolTimeoutMs: 610_000,
   });
 
@@ -435,13 +445,15 @@ export async function confirmSurveyEmailSend(opts: {
     if (hasEmailSendCompleted(latest)) {
       const emailListId = extractEmailListId(emailReplyText(latest));
       const emailPanelId = extractPanelId(emailReplyText(latest)) ?? emailListId;
-      await prisma.campaign.update({
-        where: { id: campaign.id },
-        data: {
-          emailListId: emailListId ?? campaign.emailListId,
-          emailPanelId: emailPanelId ?? campaign.emailPanelId,
-        },
-      });
+      if (campaign) {
+        await prisma.campaign.update({
+          where: { id: campaign.id },
+          data: {
+            emailListId: emailListId ?? campaign.emailListId,
+            emailPanelId: emailPanelId ?? campaign.emailPanelId,
+          },
+        });
+      }
       await saveShopMailingEmails(opts.shopId, recipients);
 
       log.info("mailing", "email send confirmed", {

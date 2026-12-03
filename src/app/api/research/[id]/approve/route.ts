@@ -3,7 +3,7 @@ import { log } from "@/lib/log";
 import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 import { approveResearchJob, ResearchUnavailableError } from "@/server/research/jobs";
 
-// Flashpoint can run one build and up to two publish confirmations.
+// Claude orchestrator + Flashpoint tool_survey (build + confirms) can run several minutes.
 export const maxDuration = 2000;
 
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {

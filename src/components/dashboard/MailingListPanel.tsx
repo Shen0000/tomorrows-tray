@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import type { SurveyHistoryItem, SurveyHistoryPage } from "@/lib/surveyTypes";
 
 type Props = {
   initialEmails: string[];
-  hasLiveSurvey: boolean;
   onSent?: () => void;
 };
 
@@ -18,10 +18,12 @@ function splitEmails(raw: string): string[] {
   )];
 }
 
-export function MailingListPanel({ initialEmails, hasLiveSurvey, onSent }: Props) {
+export function MailingListPanel({ initialEmails, onSent }: Props) {
   const [raw, setRaw] = useState(initialEmails.join("\n"));
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [surveys, setSurveys] = useState<SurveyHistoryItem[]>([]);
+  const [surveyId, setSurveyId] = useState("");
   const [pending, startTransition] = useTransition();
   const [preview, setPreview] = useState<{
     surveyId: string;
@@ -31,6 +33,21 @@ export function MailingListPanel({ initialEmails, hasLiveSurvey, onSent }: Props
   } | null>(null);
 
   const emails = splitEmails(raw);
+
+  const loadSurveys = useCallback(async () => {
+    const response = await fetch("/api/surveys");
+    const data = await response.json() as SurveyHistoryPage & { error?: string };
+    if (!response.ok) throw new Error(data.error ?? "Could not load surveys.");
+    const sendable = data.surveys.filter((s) => s.publicLinkUrl);
+    setSurveys(sendable);
+    setSurveyId((current) => current || sendable[0]?.surveyId || "");
+  }, []);
+
+  useEffect(() => {
+    void loadSurveys().catch((err) => {
+      setError(err instanceof Error ? err.message : "Could not load surveys.");
+    });
+  }, [loadSurveys]);
 
   function saveList() {
     setError(null);
@@ -59,12 +76,16 @@ export function MailingListPanel({ initialEmails, hasLiveSurvey, onSent }: Props
     setError(null);
     setMessage(null);
     setPreview(null);
+    if (!surveyId) {
+      setError("Choose a survey from history before sending.");
+      return;
+    }
     startTransition(async () => {
       try {
         const res = await fetch("/api/mailing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "prepare", emails }),
+          body: JSON.stringify({ action: "prepare", emails, surveyId }),
         });
         const data = await res.json() as {
           ok?: boolean;
@@ -164,9 +185,29 @@ export function MailingListPanel({ initialEmails, hasLiveSurvey, onSent }: Props
           Email list
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Paste first-party addresses (aliases like you+1@gmail.com work). Flashpoint sends tracked invites after you approve — no paid recruitment.
+          Paste first-party addresses, pick a survey from history, then approve the Flashpoint send.
         </p>
       </div>
+
+      <label className="block space-y-1 text-sm">
+        <span className="text-ink-muted">Survey</span>
+        <select
+          className="w-full rounded-md border border-line bg-white/80 px-3 py-2"
+          value={surveyId}
+          onChange={(e) => setSurveyId(e.target.value)}
+          data-testid="mailing-survey"
+        >
+          {surveys.length === 0 ? (
+            <option value="">No published surveys yet</option>
+          ) : (
+            surveys.map((survey) => (
+              <option key={survey.id} value={survey.surveyId}>
+                {survey.title} ({survey.status})
+              </option>
+            ))
+          )}
+        </select>
+      </label>
 
       <textarea
         className="min-h-28 w-full rounded-md border border-line bg-white/80 px-3 py-2 font-mono text-sm"
@@ -188,7 +229,7 @@ export function MailingListPanel({ initialEmails, hasLiveSurvey, onSent }: Props
         </Button>
         <Button
           type="button"
-          disabled={pending || emails.length === 0 || !hasLiveSurvey}
+          disabled={pending || emails.length === 0 || !surveyId}
           onClick={prepareSend}
           data-testid="mailing-prepare"
         >
@@ -206,8 +247,8 @@ export function MailingListPanel({ initialEmails, hasLiveSurvey, onSent }: Props
         ) : null}
       </div>
 
-      {!hasLiveSurvey ? (
-        <p className="text-sm text-ink-muted">Publish a live pulse survey before emailing.</p>
+      {!surveyId ? (
+        <p className="text-sm text-ink-muted">Publish a survey before emailing.</p>
       ) : null}
       {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
       {message ? <p className="text-sm text-ok" data-testid="mailing-ok">{message}</p> : null}

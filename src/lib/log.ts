@@ -1,5 +1,5 @@
 /**
- * Server-side verbose logging for ShelfPulse / Flashpoint flows.
+ * Server-side verbose logging for Tomorrow's Tray / Flashpoint flows.
  * Never log secrets (API keys, private keys, JWTs).
  */
 
@@ -18,7 +18,7 @@ function write(
   message: string,
   meta?: LogMeta,
 ): void {
-  const prefix = `[shelfpulse:${scope}]`;
+  const prefix = `[tray:${scope}]`;
   const payload = meta && Object.keys(meta).length ? meta : undefined;
   if (level === "error") {
     console.error(prefix, message, payload ?? "");

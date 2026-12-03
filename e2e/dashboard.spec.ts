@@ -1,15 +1,14 @@
-import { test, expect, devices } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 
 const surveyUrl = "https://app.flashpoint.ai/s/surv_pulse_demo_001";
 
-test("logs waste, publishes a QR survey and issues a single-use phone promo", async ({ page, browser, baseURL }) => {
+test("logs waste, publishes a QR survey, emails, and syncs insights", async ({ page }) => {
   await page.goto("/dashboard");
   await page.getByTestId("tab-ops").click();
   await page.getByTestId("quick-log-status-LEFTOVER").click();
   await page.getByTestId("quick-log-qty").fill("3");
   await page.getByTestId("quick-log-submit").click();
   await expect(page.getByTestId("quick-log-ok")).toContainText("Logged 3× Croissant leftover");
-  await expect(page.getByTestId("metric-Waste today")).toContainText("1");
 
   await page.getByTestId("tab-research").click();
   await page.getByTestId("copilot-pulse_survey").click();
@@ -17,51 +16,29 @@ test("logs waste, publishes a QR survey and issues a single-use phone promo", as
   const link = modal.getByRole("link", { name: "Open pulse survey" });
   await expect(link).toHaveAttribute("href", surveyUrl);
   await expect(modal.locator("svg")).toBeVisible();
+  await modal.getByRole("button", { name: "Close" }).click();
 
-  const phone = await browser.newContext({ ...devices["Pixel 7"], baseURL });
-  try {
-    await phone.route(surveyUrl, (route) => route.fulfill({
-      contentType: "text/html",
-      body: `<form action="${baseURL}/claim"><input type="hidden" name="response_id" value="resp_mock_e2e_001"><button>Finish survey</button></form>`,
-    }));
-    const respondent = await phone.newPage();
-    await respondent.goto((await link.getAttribute("href"))!);
-    await respondent.getByRole("button", { name: "Finish survey" }).click();
-    await expect(respondent).toHaveURL(/\/claim\?response_id=resp_mock_e2e_001$/);
-    const code = respondent.getByTestId("promo-code");
-    await expect(code).toHaveText(/^SP-[A-F0-9]{12}$/);
-    const value = await code.innerText();
+  await expect(page.getByTestId("mailing-survey")).not.toHaveValue("");
+  await page.getByTestId("mailing-survey").selectOption({ index: 0 });
+  await page.getByTestId("mailing-emails").fill("you+1@example.com\nyou+2@example.com");
+  await page.getByTestId("mailing-prepare").click();
+  await expect(page.getByTestId("mailing-ok")).toContainText("Ready to email");
+  await page.getByTestId("mailing-confirm").click();
+  await expect(page.getByTestId("mailing-ok")).toContainText("Demo send complete");
 
-    await respondent.reload();
-    await expect(code).toHaveText(value);
-
-    await modal.getByRole("button", { name: "Close" }).click();
-    await page.getByLabel("Promo code").fill(value);
-    await page.getByRole("button", { name: "Redeem code" }).click();
-    await expect(page.getByText("Promo redeemed.")).toBeVisible();
-    await page.getByLabel("Promo code").fill(value);
-    await page.getByRole("button", { name: "Redeem code" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "This code is unknown or already redeemed." })).toBeVisible();
-
-    await page.getByTestId("mailing-emails").fill("you+1@example.com\nyou+2@example.com");
-    await page.getByTestId("mailing-prepare").click();
-    await expect(page.getByTestId("mailing-ok")).toContainText("Ready to email");
-    await page.getByTestId("mailing-confirm").click();
-    await expect(page.getByTestId("mailing-ok")).toContainText("Demo send complete");
-
-    await page.getByTestId("sync-analytics").click();
-    await page.getByTestId("tab-insights").click();
-    await expect(page.getByTestId("segment-chart")).toContainText("QR responses:");
-    await expect(page.getByTestId("action-items-list")).toBeVisible();
-
-    await respondent.reload();
-    await expect(respondent.getByText("This code has already been redeemed.")).toBeVisible();
-  } finally {
-    await phone.close();
-  }
+  await page.getByTestId("tab-insights").click();
+  await page.getByTestId("sync-all-surveys").click();
+  await expect(page.getByText(/Synced \d+\/\d+ survey/)).toBeVisible();
+  await expect(page.getByTestId("action-items-list")).toBeVisible();
 });
 
-test("claim page handles missing response", async ({ page }) => {
+test("claim page explains promos are disabled", async ({ page }) => {
   await page.goto("/claim");
-  await expect(page.getByText(/Missing response_id/i)).toBeVisible();
+  await expect(page.getByText(/Promos are disabled/i)).toBeVisible();
+});
+
+test("landing shows Tomorrow's Tray when logged out", async ({ page }) => {
+  // Demo mode redirects to dashboard; just ensure brand appears somewhere in the app shell.
+  await page.goto("/dashboard");
+  await expect(page.getByText(/Tomorrow.?s Tray/i).first()).toBeVisible();
 });

@@ -64,15 +64,13 @@ function ResearchDetails({
   pending,
   onApprove,
   onReuse,
-  onSync,
   onRecover,
 }: {
   job: ResearchJobView;
   pending: boolean;
   onApprove: () => void;
   onReuse: () => void;
-  onSync: () => void;
-  onRecover: (action: "resume" | "wallet_sync") => void;
+  onRecover: (action: "resume") => void;
 }) {
   const { plan } = job;
   return (
@@ -120,9 +118,7 @@ function ResearchDetails({
         <ResearchSurvey
           survey={job.flashpoint}
           busy={pending}
-          onSync={onSync}
           onResume={() => onRecover("resume")}
-          onWalletSync={() => onRecover("wallet_sync")}
         />
       ) : null}
       {job.result ? <ResearchFindings result={job.result} /> : null}
@@ -195,7 +191,7 @@ export function OpenResearch({ flashpointMode }: { flashpointMode: FlashpointRes
     }
   }
 
-  async function updateJob(id: string, action: "approve" | "sync" | "recover", recovery?: { action: "resume" | "wallet_sync"; expectedSpentUsdc: number }) {
+  async function updateJob(id: string, action: "approve" | "recover", recovery?: { action: "resume"; expectedSpentUsdc: number }) {
     setBusy(true);
     setError("");
     try {
@@ -284,8 +280,7 @@ export function OpenResearch({ flashpointMode }: { flashpointMode: FlashpointRes
                 job={job}
                 pending={busy}
                 onApprove={() => void updateJob(job.id, "approve")}
-                onSync={() => void updateJob(job.id, "sync")}
-                onRecover={(action) => void updateJob(job.id, "recover", { action, expectedSpentUsdc: job.spentUsdc })}
+                onRecover={() => void updateJob(job.id, "recover", { action: "resume", expectedSpentUsdc: job.spentUsdc })}
                 onReuse={() => {
                   setPrompt(job.prompt);
                   setMethod(job.flashpoint && flashpointMode ? "flashpoint" : "local");

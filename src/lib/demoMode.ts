@@ -1,5 +1,7 @@
+import { trayEnv } from "./env";
+
 export function usesDemoShop() {
-  return process.env.SHELFPULSE_DEMO_MODE === "1" && process.env.MOCK_FLASHPOINT === "1";
+  return trayEnv("DEMO_MODE") === "1" && process.env.MOCK_FLASHPOINT === "1";
 }
 
 export function hasClerkConfig() {

@@ -27,7 +27,7 @@ function localActionItems(
 ): string[] {
   if (!waste.length) {
     return [
-      "Log sellouts and closing leftovers so ShelfPulse can prioritize prep changes.",
+      "Log sellouts and closing leftovers so Tomorrow's Tray can prioritize prep changes.",
       "Publish or sync a pulse survey to ground promo decisions in customer answers.",
     ];
   }

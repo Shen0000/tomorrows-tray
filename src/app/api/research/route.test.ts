@@ -10,6 +10,7 @@ import { POST as uploadDocument } from "../documents/route";
 import { upsertAnalyticsSnapshot } from "@/server/analytics";
 import { upsertLiveCampaign } from "@/server/campaigns";
 import { prisma } from "@/server/db";
+import { resetResearchRunner, setResearchRunner } from "@/server/flashpoint/runResearch";
 import { saveOwnedShop } from "@/server/shops";
 import { createWasteLog } from "@/server/waste";
 
@@ -68,6 +69,7 @@ describe("Phase 2 open research", () => {
   });
 
   afterEach(() => {
+    resetResearchRunner();
     expect(externalFetch).not.toHaveBeenCalled();
     externalFetch.mockClear();
     clerkAuth.mockReset();
@@ -227,7 +229,7 @@ describe("Phase 2 open research", () => {
     expect(await blocked.json()).toMatchObject({ code: "PAID_RESEARCH_DISABLED", spentUsdc: 0 });
     expect(await prisma.demoBudget.count()).toBe(0);
   });
-  it("quotes Flashpoint without calling it, then publishes once and syncs only public-link results", async () => {
+  it("quotes Flashpoint without calling it, then publishes via orchestrator and syncs public-link results", async () => {
     vi.stubEnv("SHELFPULSE_ENABLE_PAID_RESEARCH", "");
     const shop = await saveOwnedShop("paid_research_owner", profile);
     signIn("paid_research_owner");
@@ -243,33 +245,39 @@ describe("Phase 2 open research", () => {
     let releaseProvider!: () => void;
     const started = new Promise<void>((resolve) => { notifyStarted = resolve; });
     const proceed = new Promise<void>((resolve) => { releaseProvider = resolve; });
-    const callTool = vi.spyOn(FlashpointMCPClient.prototype, "callTool")
-      .mockImplementationOnce(async () => {
-        notifyStarted();
-        await proceed;
-        return {
-          content: JSON.stringify({ ...payload, message: "Ready to publish. Please confirm to proceed." }),
-          conversationId: payload.conversation_id, chargedUsdc: 0.5, isError: false,
-        };
-      })
-      .mockResolvedValueOnce({
-        content: JSON.stringify({ ...payload, message: "Published." }),
-        conversationId: payload.conversation_id, chargedUsdc: 0.5, isError: false,
+    const runnerCalls: Array<{ action: string; toolBrief?: string }> = [];
+    setResearchRunner(async (opts) => {
+      runnerCalls.push({ action: opts.action, toolBrief: opts.toolBrief });
+      notifyStarted();
+      await proceed;
+      const content = JSON.stringify({
+        ...payload,
+        status: "active",
+        message: "The survey is LIVE.",
       });
-    let reads = 0;
-    const restGet = vi.spyOn(FlashpointMCPClient.prototype, "restGet").mockImplementation(async (path) => ({
-      status: 200,
-      ok: true,
-      text: "",
-      json: path === "/api/v1/surveys/new_paid_survey"
-        ? { status: ++reads === 1 ? "draft" : "active" }
-        : path.includes("frequencies?panel_id=open")
-          ? [{
-              question_id: "Q1", text: "When do you want a croissant?", total_responses: 2,
-              distribution: [{ value: "Morning", count: 2 }],
-            }]
-          : { complete: 2 },
-    }));
+      return {
+        output: `The survey is LIVE.\nsurvey_id: ${payload.survey_id}\nconversation_id: ${payload.conversation_id}\nPublic link: ${payload.public_url}`,
+        spentUsdc: 1,
+        budgetUsdc: opts.maxBudgetUsdc,
+        stepsUsed: 4,
+        toolOutputs: [{ name: "tool_survey", content, conversationId: payload.conversation_id }],
+      };
+    });
+    const callTool = vi.spyOn(FlashpointMCPClient.prototype, "callTool").mockResolvedValue({
+      content: JSON.stringify({
+        survey_id: payload.survey_id,
+        panel_id: "open",
+        status: "active",
+        complete: 2,
+        frequencies: [{
+          question: "When do you want a croissant?",
+          total: 2,
+          answers: [{ label: "Morning", count: 2 }],
+        }],
+      }),
+      chargedUsdc: 0.5,
+      isError: false,
+    });
 
     const quote = await POST(request({
       prompt: "When do shoppers want croissants? password=internal-example",
@@ -277,9 +285,12 @@ describe("Phase 2 open research", () => {
     }));
     expect(quote.status).toBe(201);
     const { job } = await quote.json();
-    expect(job).toMatchObject({ maxBudgetUsdc: 1.5, spentUsdc: 0, status: "AWAITING_APPROVAL", flashpoint: { mode: "live", surveyUrl: null } });
+    expect(job).toMatchObject({
+      maxBudgetUsdc: 2.5, spentUsdc: 0, status: "AWAITING_APPROVAL",
+      flashpoint: { mode: "live", surveyUrl: null },
+    });
+    expect(runnerCalls).toHaveLength(0);
     expect(callTool).not.toHaveBeenCalled();
-    expect(restGet).not.toHaveBeenCalled();
 
     const pending = run(job.id);
     try {
@@ -288,7 +299,7 @@ describe("Phase 2 open research", () => {
         pending.then(() => { throw new Error("Approval completed before reaching Flashpoint."); }),
       ]);
       expect((await (await run(job.id)).json()).job.status).toBe("RUNNING");
-      expect(callTool).toHaveBeenCalledTimes(1);
+      expect(runnerCalls).toHaveLength(1);
     } finally {
       releaseProvider();
     }
@@ -298,91 +309,91 @@ describe("Phase 2 open research", () => {
     expect(live).toMatchObject({
       status: "DONE", spentUsdc: 1,
       flashpoint: {
-        confirmedResponses: 2,
+        confirmedResponses: null,
         surveyUrl: payload.public_url,
+        message: expect.stringContaining("Insights"),
+      },
+    });
+    expect(runnerCalls).toHaveLength(1);
+    expect(runnerCalls[0]?.action).toBe("open_research");
+    expect(runnerCalls[0]?.toolBrief).toMatch(/surveycheck/i);
+    expect(runnerCalls[0]?.toolBrief).toMatch(/run_qa_round/i);
+    expect(runnerCalls[0]?.toolBrief).not.toMatch(/internal-example/);
+    expect((await (await run(job.id)).json()).job).toEqual(live);
+    expect((await prisma.campaign.findUniqueOrThrow({ where: { id: existing.id } })).status).toBe("LIVE");
+    expect((await prisma.demoBudget.findUniqueOrThrow({ where: { id: "flashpoint" } })).reservedMicros).toBe(2_500_000);
+
+    const params = { params: Promise.resolve({ id: job.id }) };
+    const synced = (await (await sync(request({}), params)).json()).job;
+    expect(synced).toMatchObject({
+      status: "DONE",
+      spentUsdc: 1.5,
+      flashpoint: {
+        confirmedResponses: 2,
         frequencies: [{ question: "When do you want a croissant?", total: 2, answers: [{ label: "Morning", count: 2 }] }],
       },
     });
-    expect(callTool).toHaveBeenCalledTimes(2);
-    expect(callTool.mock.calls[0][1]?.brief).toMatch(/surveycheck/i);
-    expect(callTool.mock.calls[0][1]?.brief).toMatch(/run_qa_round/i);
-    expect(callTool.mock.calls[0][1]?.brief).not.toMatch(/internal-example/);
-    expect(callTool.mock.calls[1]).toEqual(["tool_survey", expect.objectContaining({
-      brief: expect.stringContaining("publish_survey"),
-      survey_id: payload.survey_id,
-      conversation_id: payload.conversation_id,
-    })]);
-    expect((await (await run(job.id)).json()).job).toEqual(live);
-    expect(callTool).toHaveBeenCalledTimes(2);
-    expect((await prisma.campaign.findUniqueOrThrow({ where: { id: existing.id } })).status).toBe("LIVE");
-    expect((await prisma.demoBudget.findUniqueOrThrow({ where: { id: "flashpoint" } })).reservedMicros).toBe(1_500_000);
-
-    const params = { params: Promise.resolve({ id: job.id }) };
-    expect((await sync(request({}), params)).status).toBe(200);
-    expect(restGet.mock.calls.flat()).toContain("/api/v1/surveys/new_paid_survey/analytics?panel_id=open");
-    expect(callTool).toHaveBeenCalledTimes(2);
+    expect(callTool.mock.calls[0]?.[1]).toMatchObject({ survey_id: payload.survey_id });
     await saveOwnedShop("paid_research_other", profile);
     signIn("paid_research_other");
     expect((await sync(request({}), params)).status).toBe(404);
   });
 
-  it("records an ambiguous payment and avoids paid retries or unrelated confirms", async () => {
+  it("marks the job failed when the orchestrator cannot confirm LIVE", async () => {
     vi.stubEnv("SHELFPULSE_ENABLE_PAID_RESEARCH", "1");
     await saveOwnedShop("paid_failure_owner", profile);
     signIn("paid_failure_owner");
-    const calls = vi.spyOn(FlashpointMCPClient.prototype, "callTool")
-      .mockResolvedValueOnce({
-        content: "Please confirm to recruit respondents and publish. x402_payment_required.",
-        conversationId: "unexpected_recruitment",
-        chargedUsdc: 0.5, isError: false,
-      })
-      .mockResolvedValueOnce({
-        content: "Timed out", chargedUsdc: 0, isError: true, paymentUncertain: true,
-      });
+    setResearchRunner(async (opts) => ({
+      output: "Survey stayed in draft. awaiting_publish_confirmation.",
+      spentUsdc: 0.5,
+      budgetUsdc: opts.maxBudgetUsdc,
+      stepsUsed: 2,
+      toolOutputs: [{
+        name: "tool_survey",
+        conversationId: "draft_convo",
+        content: JSON.stringify({
+          survey_id: "draft_only_survey",
+          status: "awaiting_publish_confirmation",
+          public_url: "https://flashpoint.ai/s/draft_only_survey",
+        }),
+      }],
+    }));
 
-    const createPaid = async () => (await (await POST(request({
+    const job = (await (await POST(request({
       prompt: "Do visitors want to buy more pastries after lunch?",
       maxBudgetUsdc: FLASHPOINT_SURVEY_BUDGET_USDC,
     }))).json()).job;
-
-    const unexpected = await createPaid();
-    const failed = await run(unexpected.id);
+    const failed = await run(job.id);
     expect(failed.status).toBe(409);
-    expect((await failed.json()).job).toMatchObject({ status: "FAILED", spentUsdc: 0.5 });
-    expect(calls).toHaveBeenCalledTimes(1);
-
-    const timedOut = await createPaid();
-    const outcome = await run(timedOut.id);
-    expect(outcome.status).toBe(409);
-    expect((await outcome.json()).job).toMatchObject({ status: "FAILED", flashpoint: { spendingUnconfirmed: true } });
-    expect((await run(timedOut.id)).status).toBe(409);
-    expect(calls).toHaveBeenCalledTimes(2);
+    expect((await failed.json()).job).toMatchObject({
+      status: "FAILED",
+      spentUsdc: 0.5,
+      flashpoint: { surveyUrl: null },
+    });
   });
 
-  it("recognizes publication from MCP when wallet REST is unauthorized and budgets an explicitly approved sync", async () => {
+  it("publishes without auto MCP sync and leaves response sync to Insights", async () => {
     vi.stubEnv("SHELFPULSE_ENABLE_PAID_RESEARCH", "1");
     vi.stubEnv("FLASHPOINT_SURVEYS_BEARER_TOKEN", "");
     await saveOwnedShop("wallet_rest_owner", profile);
     signIn("wallet_rest_owner");
     const surveyId = "wallet_rest_survey";
-    const calls = vi.spyOn(FlashpointMCPClient.prototype, "callTool")
-      .mockResolvedValueOnce({
-        content: JSON.stringify({ survey_id: surveyId, message: "Ready to publish. Please confirm to proceed." }),
-        conversationId: "wallet_rest_convo", chargedUsdc: 0.5, isError: false,
-      })
-      .mockResolvedValueOnce({
-        content: JSON.stringify({ survey_id: surveyId, status: "active" }),
-        conversationId: "wallet_rest_convo", chargedUsdc: 0.5, isError: false,
-      })
-      .mockResolvedValueOnce({
+    setResearchRunner(async (opts) => ({
+      output: `The survey is LIVE.\nsurvey_id: ${surveyId}\nstatus: active\nPublic link: https://flashpoint.ai/s/${surveyId}`,
+      spentUsdc: 1,
+      budgetUsdc: opts.maxBudgetUsdc,
+      stepsUsed: 3,
+      toolOutputs: [{
+        name: "tool_survey",
+        conversationId: "wallet_rest_convo",
         content: JSON.stringify({
-          survey_id: surveyId, status: "active", panel_id: "open", complete: 8,
-          frequencies: [{ question: "What did you come to buy?", total: 8, answers: [{ label: "Croissant", count: 6 }] }],
+          survey_id: surveyId,
+          status: "active",
+          public_url: `https://flashpoint.ai/s/${surveyId}`,
         }),
-        chargedUsdc: 0.5, isError: false,
-      });
-    const rest = vi.spyOn(FlashpointMCPClient.prototype, "restGet")
-      .mockResolvedValue({ status: 401, ok: false, text: "", json: null });
+      }],
+    }));
+    const calls = vi.spyOn(FlashpointMCPClient.prototype, "callTool");
     const quote = await POST(request({ prompt: "Should we bake more croissants?", maxBudgetUsdc: FLASHPOINT_SURVEY_BUDGET_USDC }));
     const { job } = await quote.json();
     const live = (await (await run(job.id)).json()).job;
@@ -390,31 +401,30 @@ describe("Phase 2 open research", () => {
       status: "DONE", spentUsdc: 1,
       flashpoint: {
         surveyUrl: `https://flashpoint.ai/s/${surveyId}`,
-        canWalletSync: true,
-        message: expect.stringContaining("denied wallet access"),
+        canWalletSync: false,
+        canSync: false,
+        message: expect.stringContaining("Insights"),
       },
     });
-    expect(rest.mock.calls.every(([path]) => path.includes("/analytics"))).toBe(true);
-    expect(calls).toHaveBeenCalledTimes(2);
-    expect(calls.mock.calls[1][1]).toMatchObject({
-      brief: expect.stringContaining("publish_survey"),
-      survey_id: surveyId,
-      conversation_id: "wallet_rest_convo",
-    });
-    expect(calls.mock.calls[1][1].brief).toMatch(/publish_readiness/i);
+    expect(calls).not.toHaveBeenCalled();
 
     const params = { params: Promise.resolve({ id: job.id }) };
-    expect((await sync(request({}), params)).status).toBe(409);
-    expect(calls).toHaveBeenCalledTimes(2);
-    const paidRead = () => recover(request({ action: "wallet_sync", expectedSpentUsdc: 1 }), params);
-    const refreshed = (await (await paidRead()).json()).job;
-    expect(refreshed).toMatchObject({ status: "DONE", spentUsdc: 1.5, flashpoint: { confirmedResponses: 8, canWalletSync: false } });
-    expect(calls.mock.calls[2][1]).toMatchObject({ survey_id: surveyId, brief: expect.stringContaining("panel_id=open") });
-    expect((await paidRead()).status).toBe(409);
-    expect(calls).toHaveBeenCalledTimes(3);
+    calls.mockResolvedValueOnce({
+      content: JSON.stringify({
+        survey_id: surveyId, status: "active", panel_id: "open", complete: 8,
+        frequencies: [{ question: "What did you come to buy?", total: 8, answers: [{ label: "Croissant", count: 6 }] }],
+      }),
+      chargedUsdc: 0.5, isError: false,
+    });
+    const synced = (await (await sync(request({}), params)).json()).job;
+    expect(synced).toMatchObject({
+      status: "DONE", spentUsdc: 1.5,
+      flashpoint: { confirmedResponses: 8, canWalletSync: false },
+    });
+    expect(calls.mock.calls[0][1]).toMatchObject({ survey_id: surveyId, brief: expect.stringContaining("panel_id=open") });
   });
 
-  it("resumes the saved draft from a failed REST check without creating a new survey", async () => {
+  it("resumes the saved draft from a failed publish without creating a new survey", async () => {
     vi.stubEnv("SHELFPULSE_ENABLE_PAID_RESEARCH", "1");
     vi.stubEnv("FLASHPOINT_SURVEYS_BEARER_TOKEN", "");
     await saveOwnedShop("wallet_resume_owner", profile);
@@ -432,15 +442,34 @@ describe("Phase 2 open research", () => {
         }),
       },
     });
-    const calls = vi.spyOn(FlashpointMCPClient.prototype, "callTool").mockResolvedValue({
-      content: "Your survey is now live.",
-      conversationId: "saved_wallet_conversation",
-      chargedUsdc: 0.5, isError: false,
+    const resumeActions: string[] = [];
+    setResearchRunner(async (opts) => {
+      resumeActions.push(opts.action);
+      expect(opts.action).toBe("finish_publish");
+      expect(opts.flashpointTarget).toMatchObject({
+        surveyId: "existing_wallet_draft",
+        conversationId: "saved_wallet_conversation",
+      });
+      return {
+        output: "Your survey is now live.\nstatus: active\nPublic link: https://flashpoint.ai/s/existing_wallet_draft",
+        spentUsdc: 0.5,
+        budgetUsdc: opts.maxBudgetUsdc,
+        stepsUsed: 2,
+        toolOutputs: [{
+          name: "tool_survey",
+          conversationId: "saved_wallet_conversation",
+          content: JSON.stringify({
+            survey_id: "existing_wallet_draft",
+            status: "active",
+            public_url: "https://flashpoint.ai/s/existing_wallet_draft",
+          }),
+        }],
+      };
     });
     vi.spyOn(FlashpointMCPClient.prototype, "restGet").mockResolvedValue({ status: 401, ok: false, text: "", json: null });
     const params = { params: Promise.resolve({ id: job.id }) };
     expect((await sync(request({}), params)).status).toBe(409);
-    expect(calls).not.toHaveBeenCalled();
+    expect(resumeActions).toHaveLength(0);
 
     const retry = () => recover(request({ action: "resume", expectedSpentUsdc: 0.5 }), params);
     const resumed = (await (await retry()).json()).job;
@@ -448,12 +477,7 @@ describe("Phase 2 open research", () => {
       status: "DONE", spentUsdc: 1,
       flashpoint: { surveyUrl: "https://flashpoint.ai/s/existing_wallet_draft", canResume: false },
     });
-    expect(calls.mock.calls).toHaveLength(1);
-    expect(calls.mock.calls[0]).toEqual(["tool_survey", expect.objectContaining({
-      brief: expect.stringContaining("publish_survey"),
-      survey_id: "existing_wallet_draft",
-      conversation_id: "saved_wallet_conversation",
-    })]);
+    expect(resumeActions).toEqual(["finish_publish"]);
     expect((await retry()).status).toBe(409);
   });
 

@@ -4,17 +4,15 @@ import { prisma } from "./db";
 import { getDemoShop } from "./shops";
 import { upsertLiveCampaign } from "./campaigns";
 import { syncAnalytics } from "./analyticsSync";
-import { FlashpointRestAccessError } from "./flashpoint/surveyData";
-import * as surveyData from "./flashpoint/surveyData";
 import * as demoBudget from "./flashpoint/demoBudget";
 
-describe("syncAnalytics MCP fallback", () => {
+describe("syncAnalytics MCP-only", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     delete process.env.MOCK_FLASHPOINT;
   });
 
-  it("falls back to tool_survey when Surveys REST rejects the wallet", async () => {
+  it("syncs via tool_survey without REST", async () => {
     const previousMock = process.env.MOCK_FLASHPOINT;
     const previousKey = process.env.WALLET_PRIVATE_KEY;
     process.env.MOCK_FLASHPOINT = "0";
@@ -23,9 +21,6 @@ describe("syncAnalytics MCP fallback", () => {
         ? previousKey
         : `0x${"11".repeat(32)}`;
 
-    vi.spyOn(surveyData, "fetchPanelAnalytics").mockRejectedValue(
-      new FlashpointRestAccessError(401),
-    );
     vi.spyOn(demoBudget, "reserveDemoBudget").mockResolvedValue(undefined);
     vi.spyOn(FlashpointMCPClient.prototype, "callTool").mockResolvedValue({
       content: JSON.stringify({

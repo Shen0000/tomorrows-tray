@@ -8,15 +8,11 @@ import type { ResearchJobView } from "@/lib/researchTypes";
 export function ResearchSurvey({
   survey,
   busy,
-  onSync,
   onResume,
-  onWalletSync,
 }: {
   survey: NonNullable<ResearchJobView["flashpoint"]>;
   busy: boolean;
-  onSync: () => void;
   onResume: () => void;
-  onWalletSync: () => void;
 }) {
   const [showQr, setShowQr] = useState(false);
 
@@ -32,24 +28,11 @@ export function ResearchSurvey({
           <QrModal url={survey.surveyUrl} open={showQr} onClose={() => setShowQr(false)} />
         </div>
       ) : null}
-      {survey.canSync ? (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={onSync}>
-          {survey.surveyUrl ? "Sync survey responses" : "Check survey status"}
+      <p className="text-ink-muted">Response sync lives under Insights → Sync all responses.</p>
+      {survey.canResume ? (
+        <Button size="sm" variant="outline" disabled={busy} onClick={onResume}>
+          Resume publish · up to {survey.remainingUsdc.toFixed(2)} USDC
         </Button>
-      ) : null}
-      {survey.canResume || survey.canWalletSync ? (
-        <div className="flex flex-wrap gap-2">
-          {survey.canResume ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={onResume}>
-              Resume publish · up to {survey.remainingUsdc.toFixed(2)} USDC
-            </Button>
-          ) : null}
-          {survey.canWalletSync ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={onWalletSync}>
-              Wallet sync · up to 0.50 USDC
-            </Button>
-          ) : null}
-        </div>
       ) : null}
       {survey.syncedAt ? (
         <p className="text-ink-muted">

@@ -17,7 +17,7 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "ShelfPulse",
+  title: "Tomorrow's Tray",
   description: "Demand intelligence for local food shops",
 };
 

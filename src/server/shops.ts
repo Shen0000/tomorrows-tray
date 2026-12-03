@@ -48,7 +48,7 @@ export async function findOwnedShop(ownerUserId: string) {
 
 export async function saveOwnedShop(ownerUserId: string, input: z.infer<typeof shopProfileSchema>) {
   const data = { ...input, menuItems: JSON.stringify(input.menuItems) };
-  if (ownerUserId === process.env.SHELFPULSE_LEGACY_OWNER_USER_ID) {
+  if (ownerUserId === (process.env.TOMORROWS_TRAY_LEGACY_OWNER_USER_ID || process.env.SHELFPULSE_LEGACY_OWNER_USER_ID)) {
     const linked = await prisma.$transaction(async (transaction) => {
       if (await transaction.shop.findUnique({ where: { ownerUserId }, select: { id: true } })) return null;
       const legacy = await transaction.shop.findFirst({

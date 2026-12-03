@@ -1,6 +1,6 @@
-# Project: ShelfPulse — Demand Intelligence for Local Food Shops
+# Project: Tomorrow's Tray — Demand Intelligence for Local Food Shops
 
-ShelfPulse helps independent bakeries, boba shops, and similar local food businesses turn **store context + customer research** into actionable prep and sales decisions. Flashpoint.AI runs surveys and synthetic baselines; Claude plans research and synthesizes results into the dashboard alongside the shop’s own data.
+Tomorrow's Tray helps independent bakeries, boba shops, and similar local food businesses turn **store context + customer research** into actionable prep and sales decisions. Flashpoint.AI runs surveys and synthetic baselines; Claude plans research and synthesizes results into the dashboard alongside the shop’s own data.
 
 This document has two layers:
 
@@ -45,7 +45,7 @@ Do **not** imply every free-form ask immediately fields a paid panel study.
 
 | Phase | Goal |
 | --- | --- |
-| **0 — Hackathon MVP** | Seeded shop, waste quick-log, fixed copilot chips, QR survey, synthetic baseline, claim promo, snapshot charts |
+| **0 — Hackathon MVP** | Seeded shop, waste quick-log, fixed copilot chips, QR survey, synthetic baseline, snapshot charts |
 | **1 — Auth + context** | Clerk, `Shop.ownerUserId`, onboarding, `BusinessDocument` SOP upload → text into orchestrator context |
 | **2 — Open research** | Free-form asks, `ResearchJob`, quote → approve → run, job history |
 | **3 — Rich store data** | CSV/POS (or `StoreMetric`) imports; fuller dashboard synthesis; optional paid panels |
@@ -63,12 +63,12 @@ This foreshadows the north star:
 - Prep notes = first **synthesize into advice**  
 - Seeded shop = stand-in for Clerk until Phase 1  
 
-ShelfPulse MVP:
+Tomorrow's Tray MVP:
 
 1. Logs leftovers / sold-outs in a few taps.  
 2. Generates a short customer pulse survey (Flashpoint public link + counter QR).  
 3. Runs a synthetic neighborhood panel for instant baseline charts.  
-4. Rewards survey completes with a **late-day** promo (clear surplus without cannibalizing peak full-price sales).
+4. Surfaces survey history under Insights and syncs responses via MCP for prep decisions.
 
 ## 2. Tech stack
 
@@ -85,12 +85,12 @@ ShelfPulse MVP:
 
 **Not in MVP:** Vercel AI SDK (add later only for streaming chat UX). Do **not** use the AI SDK to execute Flashpoint MCP tools.
 
-**Env (server-only):** `WALLET_PRIVATE_KEY`, `ANTHROPIC_API_KEY`, `DATABASE_URL`, plus Clerk keys in Phase 1, `APP_ORIGIN` for claim redirects.
+**Env (server-only):** `WALLET_PRIVATE_KEY`, `ANTHROPIC_API_KEY`, `DATABASE_URL`, plus Clerk keys in Phase 1, `APP_ORIGIN` for public links. Prefer `TOMORROWS_TRAY_*` with `SHELFPULSE_*` fallbacks.
 
 ## 3. Architecture (MVP)
 
 ```text
-Browser (dashboard / claim)
+Browser (landing / dashboard)
         │
         ▼
 Next.js Route Handlers  ──►  Prisma / SQLite
@@ -145,19 +145,19 @@ Phase 1+ adds: Clerk session → `shopId` scoping; load `BusinessDocument` excer
 - Real QR: `sourceType = QR_REAL` (public link; `panel_id` null)  
 - Synthetic: `sourceType = SYNTHETIC` (`panel_id = Shop.syntheticPanelId`)  
 
-Data from `/api/analytics/sync` → `AnalyticsSnapshot.rawJson`, **not** live MCP on every page load.
+Data from `POST /api/surveys/sync` (MCP) → `AnalyticsSnapshot.rawJson` / research `flashpointJson`, **not** live MCP on every page load.
 
-### B. Claim / reward (`/claim`)
+### B. Survey history & sync (Insights)
 
-- Complete redirect: `{APP_ORIGIN}/claim?response_id={{response_id}}`  
-- Promo example: *20% off any pastry after 4:00 PM*  
-- **Do not** mint from a bare query param alone. Sync/list responses (or insert redemption keyed by `flashpointResponseId` from trusted sync), then mint one single-use `promoCode`.
+- `GET /api/surveys` lists pulse campaigns + published research surveys.
+- `POST /api/surveys/sync` MCP-wallet syncs public-link frequencies for every shop survey (`tool_survey`, ~$0.50 each when live).
+- Promo claim / redeem flows are retired (`/claim` and redeem APIs return gone).
 
 ### C. Phase 1–2 flows (spec now, build later)
 
 **Onboarding (Phase 1):** Clerk sign-in → create/link `Shop` → upload SOP/menu docs → extract/store text on `BusinessDocument`.
 
-**Open research (Phase 2):** Owner types ask → Claude proposes plan + estimated USDC → UI **Approve** → create `ResearchJob` → orchestrator runs Flashpoint → sync → dashboard card + job history.
+**Open research (Phase 2):** Owner types ask → local plan + estimated USDC quote → UI **Approve** → create `ResearchJob` → Claude orchestrator runs Flashpoint `tool_survey` (same pattern as pulse) → sync → dashboard card + job history.
 
 ## 5. API surface
 
@@ -168,8 +168,9 @@ Data from `/api/analytics/sync` → `AnalyticsSnapshot.rawJson`, **not** live MC
 | `GET/POST /api/waste` | List / create waste logs for demo shop |
 | `POST /api/copilot` | `{ action: "pulse_survey" \| "neighborhood_baseline" \| "prep_notes" }` |
 | `GET /api/campaigns` | Active campaign + public link |
-| `POST /api/analytics/sync` | Pull frequencies / responses into `AnalyticsSnapshot` |
-| `GET/POST /api/claim` | Validate `response_id` → mint or show promo |
+| `GET /api/surveys` | Unified survey history (campaign + research) |
+| `POST /api/surveys/sync` | MCP sync-all public-link responses |
+| `GET/POST /api/claim` | Retired (410 promos disabled) |
 
 ### Phase 1–2 (add)
 
@@ -297,7 +298,7 @@ model StoreMetric {
 - **Pulse survey (`tool_survey`):** 4–5 questions max. Skip logic: sold-out path vs slow-afternoon path. Quotas ≈ `Campaign.maxRedemptions`. Batch design + SurveyCheck + publish in **one** brief. Confirm with `"confirm"` + same `conversation_id`.
 - **Neighborhood baseline:** `demographics` for `Shop.zipCode`, then `panel` `create_and_run` (`num_respondents: 30`) with demographics as `context`. Persist ids on `Shop`.
 - **Segmentation:** Always store/analyze by `QR_REAL` vs `SYNTHETIC` / `panel_id`.
-- **Redirects:** complete → `/claim?response_id={{response_id}}`.
+- **Publish:** public link only — no completion redirect / promo claim.
 - **Phase 2:** free-form jobs must pass shop + SOP excerpts into the orchestrator `systemPrompt`; require explicit budget approval before paid tools.
 
 ## 8. Explicitly out of scope (Phase 0 MVP)
@@ -328,5 +329,5 @@ model StoreMetric {
 2. Chip 1: pulse survey → show QR modal.  
 3. Chip 2: synthetic baseline → chart populates.  
 4. Chip 3: prep notes (local Claude).  
-5. Open `/claim?response_id=…` (from sync or test id) → single promo code.  
+5. Insights → Sync all responses → survey history frequencies.  
 6. (Pitch) “Next: Clerk login, paste your SOP, ask any sales question—same Flashpoint loop.”

@@ -5,17 +5,15 @@ import {
 } from "@/server/flashpoint/runResearch";
 import { GET as getDashboard } from "./dashboard/route";
 import pulseFixture from "@/server/flashpoint/__fixtures__/orchestrator-pulse.json";
-import { ensurePendingRedemption } from "@/server/claim";
-import { upsertLiveCampaign } from "@/server/campaigns";
-import { getDemoShop } from "@/server/shops";
 import { POST as postWaste, GET as getWaste } from "./waste/route";
 import { PATCH as patchWaste, DELETE as deleteWaste } from "./waste/[id]/route";
 import { POST as postCopilot } from "./copilot/route";
 import { createWasteLog } from "@/server/waste";
 import { prisma } from "@/server/db";
+import { getDemoShop } from "@/server/shops";
 import { GET as getCampaigns } from "./campaigns/route";
 import { POST as postClaim, GET as getClaim } from "./claim/route";
-import { POST as postSync } from "./analytics/sync/route";
+import { POST as postSurveysSync } from "./surveys/sync/route";
 
 function jsonRequest(url: string, body: unknown) {
   return new Request(url, {
@@ -136,41 +134,26 @@ describe("API route handlers", () => {
     expect(res.status).toBe(402);
   });
 
-  it("claim rejects unknown then mints synced response", async () => {
+  it("claim and redeem routes are retired", async () => {
     const unknown = await getClaim(
       new Request("http://localhost/api/claim?response_id=resp_nope"),
     );
-    expect(unknown.status).toBe(404);
+    expect(unknown.status).toBe(410);
+    const body = (await unknown.json()) as { code: string };
+    expect(body.code).toBe("PROMOS_DISABLED");
 
-    const shop = await getDemoShop();
-    const campaign = await upsertLiveCampaign({
-      shopId: shop.id,
-      surveyId: `surv_api_${Date.now()}`,
-      publicLinkUrl: "https://example.com/s/x",
-    });
-    const responseId = `resp_api_${Date.now()}`;
-    await ensurePendingRedemption({
-      campaignId: campaign.id,
-      flashpointResponseId: responseId,
-    });
-
-    const minted = await postClaim(
-      jsonRequest("http://localhost/api/claim", {
-        response_id: responseId,
-      }),
+    const posted = await postClaim(
+      jsonRequest("http://localhost/api/claim", { response_id: "resp_nope" }),
     );
-    expect(minted.status).toBe(200);
-    const body = (await minted.json()) as { ok: boolean; promoCode: string };
-    expect(body.ok).toBe(true);
-    expect(body.promoCode).toMatch(/^SP-/);
+    expect(posted.status).toBe(410);
   });
 
-  it("syncs public-link analytics after a pulse survey", async () => {
+  it("syncs public-link analytics after a pulse survey via surveys sync", async () => {
     setResearchRunner(async () => pulseFixture);
     const result = await postCopilot(jsonRequest("http://localhost/api/copilot", { action: "pulse_survey" }));
     expect(result.status).toBe(200);
 
-    expect((await postSync()).status).toBe(200);
+    expect((await postSurveysSync()).status).toBe(200);
     const dashboard = await (await getDashboard()).json();
     expect(dashboard.metrics).toMatchObject({ qrResponses: 4 });
     expect(dashboard.chart.qr).not.toHaveProperty("responseIds");

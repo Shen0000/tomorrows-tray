@@ -7,11 +7,7 @@ import {
 } from "./analytics";
 import { getActiveCampaign } from "./campaigns";
 import { reserveDemoBudget } from "./flashpoint/demoBudget";
-import {
-  fetchPanelAnalytics,
-  FlashpointRestAccessError,
-  OPEN_PANEL,
-} from "./flashpoint/surveyData";
+import { OPEN_PANEL } from "./flashpoint/surveyData";
 import { flashpointResearchMode } from "./researchPolicy";
 import type { ShopProfile } from "./shops";
 
@@ -23,33 +19,31 @@ export async function refreshPanelSnapshot(shopId: string, surveyId: string, pan
   return snapshot;
 }
 
-/** REST first (docs: surveys bearer); MCP tool_survey fallback for wallet agents. */
+/** MCP wallet analytics only (REST panel path removed). Prefer POST /api/surveys/sync. */
 export async function syncPanelSnapshot(shopId: string, surveyId: string, panelId: string) {
-  try {
-    const payload = await fetchPanelAnalytics(surveyId, panelId);
-    const { raw } = normalizeAnalyticsPayload(payload);
+  return syncPanelSnapshotViaMcp(shopId, surveyId, panelId);
+}
+
+async function syncPanelSnapshotViaMcp(shopId: string, surveyId: string, panelId: string) {
+  if (flashpointResearchMode() === "mock") {
     const snapshot = await upsertAnalyticsSnapshot({
       shopId,
       surveyId,
       panelId,
       sourceType: panelId === OPEN_PANEL ? "QR_REAL" : "EMAIL_LIST",
-      rawJson: JSON.stringify(raw),
+      rawJson: JSON.stringify({
+        total_responses: 4,
+        frequencies: [{
+          question_id: "Q1",
+          text: "Would you come back later for your first choice?",
+          total_responses: 4,
+          distribution: [{ value: "Yes", count: 3 }, { value: "No", count: 1 }],
+        }],
+      }),
     });
-    return { snapshot, chargedUsdc: 0, path: "rest" as const };
-  } catch (error) {
-    if (process.env.MOCK_FLASHPOINT === "1") throw error;
-    const restDenied = error instanceof FlashpointRestAccessError;
-    log.warn("sync", "REST panel analytics failed — trying MCP", {
-      surveyId,
-      panelId,
-      restDenied,
-      error: String(error),
-    });
-    return syncPanelSnapshotViaMcp(shopId, surveyId, panelId);
+    return { snapshot, chargedUsdc: 0, path: "mcp" as const };
   }
-}
 
-async function syncPanelSnapshotViaMcp(shopId: string, surveyId: string, panelId: string) {
   if (flashpointResearchMode() !== "live") {
     throw new Error("Flashpoint MCP sync unavailable (wallet / paid research not configured).");
   }
@@ -57,7 +51,7 @@ async function syncPanelSnapshotViaMcp(shopId: string, surveyId: string, panelId
   await reserveDemoBudget(MCP_SYNC_USDC);
   const client = new FlashpointMCPClient({
     maxBudgetUsdc: MCP_SYNC_USDC,
-    clientName: "shelfpulse-analytics-mcp",
+    clientName: "tomorrows-tray-analytics-mcp",
     toolTimeoutMs: MCP_SYNC_TIMEOUT_MS,
   });
 
@@ -107,17 +101,17 @@ async function syncPanelSnapshotViaMcp(shopId: string, surveyId: string, panelId
   };
 }
 
+/** @deprecated Prefer syncAllShopSurveys via POST /api/surveys/sync. */
 export async function syncAnalytics(shop: ShopProfile) {
   const campaign = await getActiveCampaign(shop.id);
   const surveyId = campaign?.surveyId ?? null;
-  const base = { surveyId, upsertedResponses: 0, spentUsdc: 0, path: "rest" as "rest" | "mcp" | "mixed" };
+  const base = { surveyId, upsertedResponses: 0, spentUsdc: 0, path: "mcp" as const };
   if (!surveyId) return { ...base, ok: false, message: "Publish a survey before syncing." };
 
   const emailPanelId = campaign?.emailPanelId ?? campaign?.emailListId ?? null;
   const panels = emailPanelId ? [OPEN_PANEL, emailPanelId] : [OPEN_PANEL];
 
   let spentUsdc = 0;
-  const paths = new Set<"rest" | "mcp">();
   const failures: string[] = [];
   let demoBudgetExceeded = false;
 
@@ -126,7 +120,6 @@ export async function syncAnalytics(shop: ShopProfile) {
     try {
       const synced = await syncPanelSnapshot(shop.id, surveyId, panelId);
       spentUsdc = Number((spentUsdc + synced.chargedUsdc).toFixed(6));
-      paths.add(synced.path);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/demo budget exceeded/i.test(message)) demoBudgetExceeded = true;
@@ -138,9 +131,7 @@ export async function syncAnalytics(shop: ShopProfile) {
     }
   }
 
-  const path =
-    paths.size === 0 ? "rest" : paths.size === 1 ? [...paths][0]! : "mixed";
-  const result = { ...base, spentUsdc, path };
+  const result = { ...base, spentUsdc };
 
   if (failures.length === panels.length) {
     return {
@@ -148,7 +139,7 @@ export async function syncAnalytics(shop: ShopProfile) {
       ok: false,
       message: demoBudgetExceeded
         ? "Local DEMO_MAX_USDC budget is exhausted. Raise DEMO_MAX_USDC or reset DemoBudget, then sync again."
-        : `${failures.join(" and ")} analytics unavailable. Try syncing again.`,
+        : `${failures.join(" and ")} analytics unavailable. Try Insights → Sync all responses.`,
     };
   }
 
@@ -156,18 +147,13 @@ export async function syncAnalytics(shop: ShopProfile) {
     return {
       ...result,
       ok: true,
-      message: `Synced via ${[...paths].join("+")}; ${failures.join(" and ")} still unavailable.`,
+      message: `Synced via MCP; ${failures.join(" and ")} still unavailable.`,
     };
   }
 
   return {
     ...result,
     ok: true,
-    message:
-      path === "mcp"
-        ? "Analytics synced via Flashpoint MCP (REST wallet auth unavailable)."
-        : path === "mixed"
-          ? "Analytics synced (REST + MCP)."
-          : "Analytics synced.",
+    message: "Analytics synced via Flashpoint MCP.",
   };
 }
