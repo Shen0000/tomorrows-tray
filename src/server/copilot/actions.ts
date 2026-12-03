@@ -37,6 +37,12 @@ const PULSE_BUDGET = 2.5;
 /** Resume confirms on an existing conversation_id (stacked Flashpoint gates). */
 const PULSE_FINISH_BUDGET = 1.5;
 
+type CompletedPulse = {
+  spentUsdc: number;
+  surveyId: string | null;
+  conversationId: string | null;
+};
+
 function researchArtifacts(
   result: Awaited<ReturnType<typeof runResearch>>,
   tool: "tool_survey",
@@ -131,6 +137,7 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
     })),
   });
 
+  let completedPulse: CompletedPulse | undefined;
   try {
     const focus = await choosePulseFocus(shop, waste);
     const result = await runResearch({
@@ -143,6 +150,11 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
     });
 
     const artifacts = researchArtifacts(result, "tool_survey");
+    completedPulse = {
+      spentUsdc: result.spentUsdc,
+      surveyId: artifacts.surveyId,
+      conversationId: artifacts.conversationId,
+    };
     log.info("copilot", "pulse: parsed artifacts", {
       ...artifacts,
       spentUsdc: result.spentUsdc,
@@ -205,7 +217,7 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
       campaignId: campaign.id,
     };
   } catch (err) {
-    return budgetAwareError("pulse_survey", err, PULSE_BUDGET);
+    return budgetAwareError("pulse_survey", err, PULSE_BUDGET, completedPulse);
   }
 }
 
@@ -219,6 +231,7 @@ async function finishPulsePublish(opts: {
     ...opts,
     budgetUsdc: PULSE_FINISH_BUDGET,
   });
+  let completedPulse: CompletedPulse | undefined;
   try {
     const result = await runResearch({
       action: "finish_publish",
@@ -229,6 +242,11 @@ async function finishPulsePublish(opts: {
       maxSteps: 8,
     });
 
+    completedPulse = {
+      spentUsdc: result.spentUsdc,
+      surveyId: opts.surveyId,
+      conversationId: opts.conversationId,
+    };
     const incomplete = !(await orchestratorPublishComplete(opts.surveyId, result));
     const artifacts = researchArtifacts(result, "tool_survey");
     log.info("copilot", "pulse finish-publish result", {
@@ -271,7 +289,7 @@ async function finishPulsePublish(opts: {
       campaignId: campaign.id,
     };
   } catch (err) {
-    return budgetAwareError("pulse_survey", err, PULSE_FINISH_BUDGET);
+    return budgetAwareError("pulse_survey", err, PULSE_FINISH_BUDGET, completedPulse);
   }
 }
 
@@ -279,8 +297,21 @@ function budgetAwareError(
   action: CopilotAction,
   err: unknown,
   budgetUsdc: number,
+  completedPulse?: CompletedPulse,
 ): CopilotActionResult {
   const message = err instanceof Error ? err.message : String(err);
+  if (completedPulse) {
+    log.error("copilot", "pulse result could not be saved", { action, ...completedPulse, message });
+    return {
+      action,
+      ok: false,
+      message: "Flashpoint finished, but Tomorrow's Tray could not save the survey. Check the existing survey in Flashpoint before starting another paid run.",
+      spentUsdc: completedPulse.spentUsdc,
+      budgetUsdc,
+      code: "SURVEY_SAVE_FAILED",
+    };
+  }
+
   const isBudget =
     /budget/i.test(message) ||
     /maxBudget/i.test(message) ||

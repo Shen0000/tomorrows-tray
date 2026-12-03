@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Prisma } from "@prisma/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   resetResearchRunner,
   setResearchRunner,
@@ -132,6 +133,51 @@ describe("API route handlers", () => {
       }),
     );
     expect(res.status).toBe(402);
+  });
+
+  it.each([
+    { label: "recovers after one transaction start timeout", failures: 1, status: 200, attempts: 2 },
+    { label: "reports spend if the retry also times out", failures: 2, status: 503, attempts: 2 },
+    { label: "does not retry a transaction that already started", failures: 0, status: 503, attempts: 1 },
+  ])("POST /api/copilot $label without rerunning paid research", async ({ failures, status, attempts }) => {
+    const surveyId = `surv_transaction_test_${failures}`;
+    const runner = vi.fn(async () => ({
+      output: `The survey is now live. survey_id: ${surveyId} Public link: https://flashpoint.ai/s/${surveyId}`,
+      spentUsdc: 1.5,
+      budgetUsdc: 2.5,
+      stepsUsed: 3,
+    }));
+    setResearchRunner(runner);
+
+    const originalTransaction = prisma.$transaction;
+    const transaction = vi.fn(originalTransaction);
+    const error = new Prisma.PrismaClientKnownRequestError(
+      failures ? "Unable to start a transaction in the given time." : "Transaction already closed.",
+      { code: "P2028", clientVersion: Prisma.prismaVersion.client },
+    );
+    for (let attempt = 0; attempt < Math.max(1, failures); attempt++) {
+      transaction.mockRejectedValueOnce(error);
+    }
+
+    prisma.$transaction = transaction as typeof originalTransaction;
+    let response: Response;
+    try {
+      response = await postCopilot(jsonRequest("http://localhost/api/copilot", { action: "pulse_survey" }));
+    } finally {
+      prisma.$transaction = originalTransaction;
+    }
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    expect(body).toMatchObject({ ok: status === 200, spentUsdc: 1.5, budgetUsdc: 2.5 });
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledTimes(attempts);
+    if (status === 200) {
+      expect(body.surveyId).toBe(surveyId);
+      expect(await prisma.campaign.findFirst({ where: { surveyId } })).toMatchObject({ status: "LIVE" });
+    } else {
+      expect(body.code).toBe("SURVEY_SAVE_FAILED");
+      expect(body.message).toContain("Check the existing survey in Flashpoint");
+    }
   });
 
   it("claim and redeem routes are retired", async () => {
