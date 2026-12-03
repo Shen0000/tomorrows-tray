@@ -1,7 +1,6 @@
 <p align="center">
   <img src="./public/brand/logo.png" alt="Tomorrow’s Tray logo" width="100%">
 </p>
-# Tomorrow’s Tray
 
 **Know what to make before you bake.** Tomorrow’s Tray helps independent bakeries and cafés decide what to make tomorrow. Owners log what sold out and what was left over, ask customers what they would buy, and use both signals to make better prep decisions.
 
