@@ -2,24 +2,31 @@
 
 Demand intelligence for local food shops: **waste → Flashpoint QR pulse → synthetic neighborhood baseline → late-day promo claim**.
 
-Hackathon Phase 0 wedge on Next.js + Prisma SQLite + Flashpoint MCP (x402) + Claude. Product north star and schema live in [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
+Phase 2 adds open research with an explicit approval step and shop-scoped history. It builds on Clerk owner sign-in and private shop documents. See the [project spec](PROJECT_SPEC.md) for the roadmap.
 
-## Quick start
+## Run ShelfPulse
 
-```bash
-cp .env.example .env
-# Fill WALLET_PRIVATE_KEY (Base USDC), ANTHROPIC_API_KEY
-# DATABASE_URL="file:./dev.db" and APP_ORIGIN=http://localhost:3000 are required
+1. Copy `.env.example` to `.env`. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` to your Clerk application's keys. Open research and local prep notes use SQLite and need no Flashpoint or Anthropic credentials.
+2. Run `npm install`. For a fresh or Phase 1 SQLite database, run `npm run db:push` to create the Phase 2 tables. For an older Phase 0 database, back it up and run `npm run db:upgrade-phase1` first.
+3. Run `npm run dev` and open [the dashboard](http://localhost:3000/dashboard). Sign in, save your shop name, ZIP, business type, time zone, and menu, then upload any SOP or menu documents in **Shop settings**.
+4. Ask a question in **Open research** and choose saved evidence or a Flashpoint survey. Preview the quote, approve it, then reopen the result from **Research history**.
 
-npm install
-npm run db:push
-npm run db:seed
-npm run dev
-```
+The upload supports UTF-8 `.txt`, `.md`, and `.csv` files up to 256 KB and 60,000 characters. SQLite stores both the original file bytes and extracted text. Research uses bounded, redacted excerpts scoped to the signed-in owner's shop. When legacy live research is enabled, Claude can select a predefined focus and Flashpoint receives the focus and survey brief.
 
-Open [http://localhost:3000/dashboard](http://localhost:3000/dashboard).
+To link a Phase 0 seed shop to a specific account, set `SHELFPULSE_LEGACY_OWNER_USER_ID` to that account's Clerk user ID before its first profile save. The configured user adopts the existing shop and its linked records. Other accounts start with their own shop.
 
-**Cost warning:** Copilot chips `pulse_survey` (≤ ~$2) and `neighborhood_baseline` (≤ ~$0.70) spend real USDC via x402 unless `MOCK_FLASHPOINT=1`. Prep notes are local Claude only ($0 Flashpoint). Keep a few dollars of USDC on Base for demos.
+## Run the seeded demo
+
+Set both `SHELFPULSE_DEMO_MODE=1` and `MOCK_FLASHPOINT=1`, run `npm run db:push` and `npm run db:seed`, then start Next.js. Use this mode locally. With only `MOCK_FLASHPOINT=1`, Clerk stays enabled and Flashpoint calls use fixtures.
+
+## Research costs
+
+Open research offers two methods:
+
+- **Analyze saved evidence** is $0. A plan captures relevant recent waste, SOP excerpts, and saved QR and synthetic results. On approval, ShelfPulse analyzes that evidence locally and drafts customer questions.
+- **Flashpoint survey** uses the existing Flashpoint wallet. The approved cap is 1.50 USDC for up to three survey calls. ShelfPulse builds and checks a survey, handles publish confirmation, then shows the public link, QR, and synced responses on that job. Share the link with customers or your first-party list. Existing promo campaigns keep their original links. An interrupted run can resume publishing the saved survey after approval. When the surveys REST API rejects wallet credentials, use an authorized server-side surveys bearer or choose the separately labeled 0.50 USDC wallet sync within the original quote. Automatic status checks and REST syncs make no paid calls.
+
+Wallet-funded dashboard actions reserve their cap against the persistent `DEMO_MAX_USDC` limit (default $10). Existing live pulse, synthetic baseline, and Claude prep notes remain available with their configured credentials and can incur charges. Set `SHELFPULSE_ENABLE_PAID_RESEARCH=0` to keep the app in local mode. Mock fixtures use $0.
 
 Flashpoint’s efficient survey path is **one** `tool_survey` brief (design + SurveyCheck + publish intent) then **`confirm`** on the same `conversation_id` (~$0.50 + ~$0.50). The orchestrator auto-drains confirm gates so Claude does not burn extra paid redesign calls. Incomplete publishes save as `DRAFT`; clicking pulse again finishes confirms.
 
@@ -28,10 +35,16 @@ Flashpoint’s efficient survey path is **one** `tool_survey` brief (design + Su
 | Variable | Purpose |
 | --- | --- |
 | `WALLET_PRIVATE_KEY` | EVM key for Flashpoint wallet JWT + x402 |
-| `ANTHROPIC_API_KEY` | Claude orchestrator / prep notes |
+| `FLASHPOINT_SURVEYS_BEARER_TOKEN` | Optional provider-issued bearer authorized for surveys REST on the same survey/team |
+| `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Claude orchestrator and prep notes |
 | `DATABASE_URL` | Prisma SQLite, e.g. `file:./dev.db` |
 | `APP_ORIGIN` | Origin for claim redirects (`/claim?response_id={{response_id}}`) |
-| `MOCK_FLASHPOINT=1` | Use fixture orchestrator (no USDC) — useful for UI/e2e |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk public and server credentials for owner sign-in |
+| `SHELFPULSE_LEGACY_OWNER_USER_ID` | Optional Clerk user ID allowed to adopt the Phase 0 seed shop |
+| `SHELFPULSE_DEMO_MODE=1` | Use the seeded shop when mock Flashpoint is also enabled |
+| `SHELFPULSE_ENABLE_PAID_RESEARCH=0` | Optional switch to disable live metered actions |
+| `DEMO_MAX_USDC` | Aggregate Flashpoint budget for this SQLite database |
+| `MOCK_FLASHPOINT=1` | Fixture research and mock survey data |
 | `RUN_LIVE_FP=1` | Opt-in live Vitest suite |
 
 Never put wallet or Anthropic keys in `NEXT_PUBLIC_*`.
@@ -42,8 +55,8 @@ Flashpoint complete redirects must hit a URL your phone can open:
 
 1. Run `npm run dev`
 2. Expose with ngrok / Cloudflare Tunnel HTTPS
-3. Set `APP_ORIGIN` to that HTTPS origin and restart
-4. Publish pulse survey so the redirect is `{APP_ORIGIN}/claim?response_id={{response_id}}`
+3. Set `APP_ORIGIN` to that HTTPS origin and restart the Clerk-backed app. For a live publish, configure the Flashpoint wallet and the existing copilot credentials.
+4. Publish a new pulse. ShelfPulse includes the campaign key in the complete redirect.
 
 ## Scripts
 
@@ -53,30 +66,30 @@ Flashpoint complete redirects must hit a URL your phone can open:
 | `npm run build` / `start` | Production |
 | `npm run db:push` / `db:seed` / `db:reset` | Prisma SQLite |
 | `npm test` | Vitest unit + API + RTL (mocked Flashpoint, no USDC) |
-| `npm run test:e2e` | Playwright against `next dev` with `MOCK_FLASHPOINT=1` |
+| `npm run test:e2e` | Playwright with an isolated seeded SQLite database and mocked Flashpoint. Run `npx playwright install chromium` first. |
 | `npm run test:live` | Opt-in live Flashpoint Vitest (`RUN_LIVE_FP=1`) |
 | `npm run smoke` | Live wallet JWT + paid `demographics` (~$0.05) |
 | `npm run orchestrator_test` | Live Claude ↔ MCP tool loop |
 
-## Phase 0 demo script
+## Demo script
 
 1. Seed shop → log 3 waste events (2 sold out, 1 leftover).
 2. Copilot: **Generate pulse survey** → show QR modal.
 3. Copilot: **Neighborhood baseline** → chart populates after sync/snapshots.
-4. Copilot: **Tomorrow's prep notes** (local Claude).
-5. Open `/claim?response_id=…` (from sync or a pending redemption) → one promo code.
-6. Pitch: next is Clerk + SOP context + free-form research on the same Flashpoint loop.
+4. Copilot: **Tomorrow's prep notes** (local rules in the seeded demo).
+5. Scan the QR on a phone and finish the survey. Flashpoint redirects to ShelfPulse, which verifies the public-link completion and issues one code. Enter it under **Redeem a promo** at the counter.
+6. Ask a follow-up in **Open research**, review the evidence or approve a Flashpoint survey, and open its result from history.
 
-## Architecture (MVP)
+Analytics sync fetches public-link and synthetic results independently. Existing unsegmented snapshots are hidden until replaced with a scoped sync. For an older synthetic run, create a fresh baseline to associate its panel with the current survey.
+
+## Architecture
 
 ```
-Browser (/dashboard, /claim)
+Owner (Clerk) → onboarding and shop-scoped dashboard / APIs
+Customer → campaign-bound public claim
   → Route Handlers
-      → Prisma / SQLite
-      → src/server/copilot/* (domain prompts + actions)
-      → src/server/flashpoint/runResearch.ts façade
-          → src/lib/orchestrator.ts + flashpointClient.ts  (agnostic)
-              → Flashpoint MCP + x402 + Anthropic
+      → Open research: src/server/research/* → Prisma / SQLite, optional Flashpoint MCP + x402
+      → Fixed copilot actions: src/server/copilot/* → Flashpoint MCP + x402 + Anthropic
 ```
 
 Tests inject doubles via `setResearchRunner`. CI default never spends USDC.

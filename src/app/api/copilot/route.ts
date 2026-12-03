@@ -1,3 +1,4 @@
+import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { log } from "@/lib/log";
@@ -13,11 +14,15 @@ const bodySchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const shop = await requireOwnedShop();
     const json = (await request.json()) as unknown;
     const { action } = bodySchema.parse(json);
     log.info("api", "POST /api/copilot", { action });
-    const result = await runCopilotAction(action);
+    const result = await runCopilotAction(action, shop);
 
+    if (!result.ok && result.code === "PAID_RESEARCH_DISABLED") {
+      return NextResponse.json(result, { status: 403 });
+    }
     if (!result.ok && result.code === "BUDGET_EXCEEDED") {
       log.warn("api", "POST /api/copilot → 402", { action, code: result.code });
       return NextResponse.json(result, { status: 402 });
@@ -37,6 +42,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json(result);
   } catch (err) {
+    const access = ownerAccessResponse(err);
+    if (access) return access;
     if (err instanceof z.ZodError) {
       log.warn("api", "POST /api/copilot invalid body", err.flatten());
       return NextResponse.json(
@@ -46,6 +53,6 @@ export async function POST(request: Request) {
     }
     const message = err instanceof Error ? err.message : String(err);
     log.error("api", "POST /api/copilot 500", { message });
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "Could not complete the request." }, { status: 500 });
   }
 }

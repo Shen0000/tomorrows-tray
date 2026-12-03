@@ -33,7 +33,7 @@ export function QrModal({ url, open, onClose }: Props) {
         <div className="mt-6 flex justify-center rounded-md bg-white p-4">
           <QRCodeSVG value={url} size={200} level="M" includeMargin />
         </div>
-        <p className="mt-3 break-all text-center text-xs text-ink-muted">{url}</p>
+        <a href={url} className="mt-3 block break-all text-center text-xs text-teal underline">Open pulse survey</a>
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
             Close

@@ -44,6 +44,7 @@ export type CallToolResult = {
   isError: boolean;
   conversationId?: string | null;
   chargedUsdc: number;
+  paymentUncertain?: boolean;
 };
 
 export type FlashpointMCPClientOptions = {
@@ -53,6 +54,7 @@ export type FlashpointMCPClientOptions = {
   maxBudgetUsdc: number;
   /** Optional clientInfo name for MCP initialize. */
   clientName?: string;
+  toolTimeoutMs?: number;
 };
 
 type JsonRpcId = string | number;
@@ -136,6 +138,7 @@ async function postJson(
 ): Promise<{ status: number; json: Record<string, unknown>; text: string }> {
   const res = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body),
   });
@@ -290,6 +293,7 @@ export class FlashpointMCPClient {
   private readonly clientName: string;
 
   private jwt: CachedJwt | null = null;
+  private jwtPending: Promise<string> | null = null;
   private sessionId: string | null = null;
   private protocolVersion: string = PREFERRED_PROTOCOL_VERSION;
   private sessionReady = false;
@@ -299,10 +303,13 @@ export class FlashpointMCPClient {
   private x402Http: x402HTTPClient | null = null;
 
   private spentUsdc = 0;
+  private authorizedMicros = 0;
+  private readonly toolTimeoutMs?: number;
   private readonly calls: SpendCallRecord[] = [];
 
   constructor(opts: FlashpointMCPClientOptions) {
     this.maxBudgetUsdc = opts.maxBudgetUsdc;
+    this.toolTimeoutMs = opts.toolTimeoutMs;
     this.clientName = opts.clientName ?? "flashpoint-mcp-client";
     this.account = privateKeyToAccount(requirePrivateKey(opts.privateKey));
     log.info("fp", "client created", {
@@ -392,6 +399,7 @@ export class FlashpointMCPClient {
       };
     }
 
+    const beforeAuthorization = this.authorizedMicros;
     try {
       await this.ensureSession();
       const { fetchImpl, httpClient } = this.ensurePaidFetch();
@@ -407,13 +415,14 @@ export class FlashpointMCPClient {
           name,
           estimated,
           `HTTP ${call.httpStatus}: ${call.rawText.slice(0, 800)}`,
+          this.authorizedMicros > beforeAuthorization,
         );
       }
       if (!call.rpc || call.rpc.error) {
         const msg = call.rpc?.error
           ? `${call.rpc.error.message}`
           : call.rawText.slice(0, 800);
-        return this.recordFailure(name, estimated, `RPC error: ${msg}`);
+        return this.recordFailure(name, estimated, `RPC error: ${msg}`, this.authorizedMicros > beforeAuthorization);
       }
 
       const payload = extractToolPayload(call.rpc);
@@ -426,7 +435,7 @@ export class FlashpointMCPClient {
 
       const charged = isWorkerError
         ? 0
-        : settleAmountUsdc(settle, estimated);
+        : settleAmountUsdc(settle, (this.authorizedMicros - beforeAuthorization) / 1_000_000 || estimated);
 
       if (!isWorkerError) {
         this.spentUsdc += charged;
@@ -472,6 +481,7 @@ export class FlashpointMCPClient {
         name,
         estimated,
         err instanceof Error ? err.message : String(err),
+        this.authorizedMicros > beforeAuthorization,
       );
     }
   }
@@ -480,6 +490,7 @@ export class FlashpointMCPClient {
     name: string,
     estimated: number,
     message: string,
+    paymentUncertain = false,
   ): CallToolResult {
     log.error("fp", "callTool failed", { tool: name, estimated, message });
     this.calls.push({
@@ -493,6 +504,7 @@ export class FlashpointMCPClient {
       content: JSON.stringify({ error: "tool_call_failed", tool: name, message }),
       isError: true,
       chargedUsdc: 0,
+      paymentUncertain,
     };
   }
 
@@ -534,6 +546,17 @@ export class FlashpointMCPClient {
     if (!this.paidFetch || !this.x402Http) {
       const client = new x402Client();
       registerExactEvmScheme(client, { signer: this.account });
+      client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+        const { amount, network, asset } = selectedRequirements;
+        const isBase = network === "eip155:8453" || String(network) === "base";
+        const isUsdc = asset.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+        const micros = Number(amount);
+        if (!isBase || !isUsdc || !Number.isSafeInteger(micros) || micros <= 0 ||
+            this.authorizedMicros + micros > Math.round(this.maxBudgetUsdc * 1_000_000)) {
+          return { abort: true, reason: "Payment terms exceeded the budget or were not Base USDC." };
+        }
+        this.authorizedMicros += micros;
+      });
       this.paidFetch = wrapFetchWithPayment(fetch, client);
       this.x402Http = new x402HTTPClient(client);
     }
@@ -601,6 +624,13 @@ export class FlashpointMCPClient {
       });
       return this.jwt.token;
     }
+    this.jwtPending ??= this.refreshJwt(now).finally(() => {
+      this.jwtPending = null;
+    });
+    return this.jwtPending;
+  }
+
+  private async refreshJwt(now: number): Promise<string> {
     log.info("fp", "minting wallet JWT");
     const token = await this.mintWalletJwt();
     const payload = decodeJwtPayload(token);
@@ -675,23 +705,19 @@ export class FlashpointMCPClient {
     return token;
   }
 
-  /**
-   * Authenticated REST GET against api.flashpoint.ai (same wallet JWT as MCP).
-   * Prefer this for deterministic analytics sync over narrated tool_survey output.
-   */
+  /** Survey REST accepts a separate provider-issued bearer when configured. */
   async restGet(path: string): Promise<{
     ok: boolean;
     status: number;
     json: unknown;
     text: string;
   }> {
-    const bearer = await this.ensureJwt();
-    const url = path.startsWith("http")
-      ? path
-      : `${AUTH_BASE}${path.startsWith("/") ? path : `/${path}`}`;
-    log.info("fp", "REST GET", { path: url.replace(AUTH_BASE, "") });
+    const url = new URL(path, AUTH_BASE);
+    if (url.origin !== AUTH_BASE) throw new Error("Flashpoint REST URL must use the Flashpoint API origin.");
+    const bearer = process.env.FLASHPOINT_SURVEYS_BEARER_TOKEN?.trim() || await this.ensureJwt();
     const res = await fetch(url, {
       method: "GET",
+      signal: AbortSignal.timeout(10_000),
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${bearer}`,
@@ -706,7 +732,6 @@ export class FlashpointMCPClient {
     }
     log.info("fp", "REST GET done", {
       status: res.status,
-      preview: log.preview(text, 300),
     });
     return { ok: res.ok, status: res.status, json, text };
   }
@@ -742,6 +767,7 @@ export class FlashpointMCPClient {
 
     const res = await opts.fetchImpl(MCP_URL, {
       method: "POST",
+      signal: this.toolTimeoutMs ? AbortSignal.timeout(this.toolTimeoutMs) : undefined,
       headers,
       body: JSON.stringify(body),
     });

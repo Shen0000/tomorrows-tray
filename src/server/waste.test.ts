@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createWasteLog, createWasteLogSchema } from "./waste";
+import { getDemoShop } from "./shops";
 
 describe("waste validation", () => {
   it("rejects bad status", () => {
@@ -25,7 +26,7 @@ describe("waste validation", () => {
       itemName: "Croissant",
       status: "SOLD_OUT",
       quantity: 2,
-    });
+    }, (await getDemoShop()).id);
     expect(log.itemName).toBe("Croissant");
     expect(log.status).toBe("SOLD_OUT");
     expect(log.quantity).toBe(2);

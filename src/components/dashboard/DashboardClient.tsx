@@ -1,13 +1,21 @@
 "use client";
 
+import Link from "next/link";
+import { UserButton } from "@clerk/nextjs";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { QuickLog } from "./QuickLog";
 import { CopilotPanel } from "./CopilotPanel";
 import { QrModal } from "./QrModal";
 import { SegmentChart } from "./SegmentChart";
+import { OpenResearch } from "@/components/research/OpenResearch";
+import { RedeemPromo } from "./RedeemPromo";
+import type { FlashpointResearchMode } from "@/lib/researchTypes";
+import type { ParsedFrequencies } from "@/server/analytics";
 
 type DashboardData = {
+  legacyResearchMode: "local" | "mock" | "paid";
+  flashpointResearchMode: FlashpointResearchMode | null;
   shop: {
     id: string;
     name: string;
@@ -17,7 +25,7 @@ type DashboardData = {
   metrics: {
     wasteToday: number;
     qrResponses: number;
-    syntheticCompletes: number;
+    syntheticCompletes: number | null;
   };
   activeCampaign: {
     id: string;
@@ -25,25 +33,15 @@ type DashboardData = {
     surveyId: string;
   } | null;
   chart: {
-    qr: {
-      question?: string;
-      buckets: { label: string; count: number }[];
-      questions?: { question?: string; buckets: { label: string; count: number }[] }[];
-      totalResponses?: number;
-      responseIds?: string[];
-    } | null;
-    synthetic: {
-      question?: string;
-      buckets: { label: string; count: number }[];
-      questions?: { question?: string; buckets: { label: string; count: number }[] }[];
-      totalResponses?: number;
-    } | null;
+    qr: ParsedFrequencies | null;
+    synthetic: ParsedFrequencies | null;
   };
 };
 
-export function DashboardClient() {
+export function DashboardClient({ showOwnerControls = false }: { showOwnerControls?: boolean }) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [syncPending, startSync] = useTransition();
 
@@ -68,8 +66,17 @@ export function DashboardClient() {
 
   function syncAnalytics() {
     startSync(async () => {
-      await fetch("/api/analytics/sync", { method: "POST" });
-      await refresh();
+      setSyncError(null);
+      try {
+        const response = await fetch("/api/analytics/sync", { method: "POST" });
+        if (!response.ok) {
+          const result = await response.json() as { message?: string };
+          setSyncError(result.message ?? "Analytics sync failed.");
+        }
+        await refresh();
+      } catch {
+        setSyncError("Could not reach ShelfPulse. Try syncing again.");
+      }
     });
   }
 
@@ -94,6 +101,12 @@ export function DashboardClient() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
       <header className="mb-10">
+        {showOwnerControls ? (
+          <nav aria-label="Owner controls" className="mb-3 flex items-center justify-end gap-4">
+            <Link href="/onboarding" className="text-sm text-teal underline">Shop settings</Link>
+            <UserButton />
+          </nav>
+        ) : null}
         <p className="text-sm font-medium tracking-[0.18em] text-teal uppercase">
           ShelfPulse
         </p>
@@ -127,7 +140,7 @@ export function DashboardClient() {
               {m.label}
             </p>
             <p className="mt-1 font-[family-name:var(--font-fraunces)] text-4xl text-ink">
-              {m.value}
+              {m.value ?? "Pending"}
             </p>
           </div>
         ))}
@@ -136,7 +149,10 @@ export function DashboardClient() {
       <div className="space-y-12">
         <QuickLog menuItems={data.shop.menuItems} onLogged={() => void refresh()} />
 
+        <OpenResearch flashpointMode={data.flashpointResearchMode} />
+
         <CopilotPanel
+          mode={data.legacyResearchMode ?? "local"}
           onResult={(r) => {
             void refresh();
             if (r.ok && r.action === "pulse_survey" && r.publicLinkUrl) {
@@ -171,6 +187,7 @@ export function DashboardClient() {
               {syncPending ? "Syncing…" : "Sync analytics"}
             </Button>
           </div>
+          {syncError ? <p role="alert" className="text-sm text-danger">{syncError}</p> : null}
           {publicUrl ? (
             <p className="break-all text-sm text-ink-muted">{publicUrl}</p>
           ) : (
@@ -186,6 +203,7 @@ export function DashboardClient() {
           </h2>
           <SegmentChart qr={data.chart.qr} synthetic={data.chart.synthetic} />
         </section>
+        <RedeemPromo />
       </div>
 
       <QrModal

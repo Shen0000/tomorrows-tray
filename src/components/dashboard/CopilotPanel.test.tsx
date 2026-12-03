@@ -35,7 +35,7 @@ describe("CopilotPanel", () => {
 
   it("disables chips while in-flight", async () => {
     const user = userEvent.setup();
-    render(<CopilotPanel />);
+    render(<CopilotPanel mode="mock" />);
 
     const btn = screen.getByTestId("copilot-pulse_survey");
     await user.click(btn);

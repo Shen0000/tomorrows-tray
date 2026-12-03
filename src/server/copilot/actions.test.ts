@@ -7,7 +7,11 @@ import {
 } from "../flashpoint/runResearch";
 import pulseFixture from "../flashpoint/__fixtures__/orchestrator-pulse.json";
 import baselineFixture from "../flashpoint/__fixtures__/orchestrator-baseline.json";
-import { runCopilotAction } from "./actions";
+import { runCopilotAction, type CopilotAction } from "./actions";
+
+async function runDemoAction(action: CopilotAction) {
+  return runCopilotAction(action, await getDemoShop());
+}
 
 describe("copilot actions with mocked orchestrator", () => {
   beforeEach(() => {
@@ -15,7 +19,7 @@ describe("copilot actions with mocked orchestrator", () => {
       if (opts.maxBudgetUsdc <= 0.01) {
         throw new Error("budget_exceeded");
       }
-      if (/synthetic|baseline|demographics/i.test(opts.userGoal + opts.systemPrompt)) {
+      if (opts.action === "baseline") {
         return baselineFixture;
       }
       return pulseFixture;
@@ -27,7 +31,7 @@ describe("copilot actions with mocked orchestrator", () => {
   });
 
   it("pulse_survey persists Campaign + Shop.activeSurveyId", async () => {
-    const result = await runCopilotAction("pulse_survey");
+    const result = await runDemoAction("pulse_survey");
     expect(result.ok).toBe(true);
     expect(result.surveyId).toBe("surv_pulse_demo_001");
     expect(result.publicLinkUrl).toContain("flashpoint");
@@ -43,8 +47,8 @@ describe("copilot actions with mocked orchestrator", () => {
   });
 
   it("neighborhood_baseline updates syntheticPanelId + snapshot", async () => {
-    await runCopilotAction("pulse_survey");
-    const result = await runCopilotAction("neighborhood_baseline");
+    await runDemoAction("pulse_survey");
+    const result = await runDemoAction("neighborhood_baseline");
     expect(result.ok).toBe(true);
     expect(result.panelId).toBe("panel_synth_demo_001");
 
@@ -70,7 +74,7 @@ describe("copilot actions with mocked orchestrator", () => {
     delete process.env.ANTHROPIC_API_KEY;
 
     try {
-      const result = await runCopilotAction("prep_notes");
+      const result = await runDemoAction("prep_notes");
       expect(result.ok).toBe(true);
       expect(called).toBe(false);
       expect(result.spentUsdc).toBe(0);
@@ -84,7 +88,7 @@ describe("copilot actions with mocked orchestrator", () => {
     setResearchRunner(async () => {
       throw new Error("budget_exceeded: maxBudgetUsdc reached");
     });
-    const result = await runCopilotAction("pulse_survey");
+    const result = await runDemoAction("pulse_survey");
     expect(result.ok).toBe(false);
     expect(result.code).toBe("BUDGET_EXCEEDED");
   });
@@ -98,7 +102,7 @@ describe("copilot actions with mocked orchestrator", () => {
       stepsUsed: 4,
     }));
 
-    const first = await runCopilotAction("pulse_survey");
+    const first = await runDemoAction("pulse_survey");
     expect(first.ok).toBe(false);
     expect(first.code).toBe("NEEDS_PUBLISH_CONFIRM");
 
@@ -119,7 +123,7 @@ describe("copilot actions with mocked orchestrator", () => {
       };
     });
 
-    const second = await runCopilotAction("pulse_survey");
+    const second = await runDemoAction("pulse_survey");
     expect(second.ok).toBe(true);
     const live = await prisma.campaign.findFirst({
       where: { surveyId: "surv_draft_001" },

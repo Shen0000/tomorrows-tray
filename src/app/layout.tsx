@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { ClerkProvider } from "@clerk/nextjs";
+import { hasClerkConfig, usesDemoShop } from "@/lib/demoMode";
 import { DM_Sans, Fraunces } from "next/font/google";
 import "./globals.css";
 
@@ -26,7 +28,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${dmSans.variable} ${fraunces.variable}`}>
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="min-h-screen antialiased">
+        {hasClerkConfig() && !usesDemoShop() ? <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up">{children}</ClerkProvider> : children}
+      </body>
     </html>
   );
 }

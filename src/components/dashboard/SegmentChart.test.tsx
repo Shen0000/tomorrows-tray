@@ -28,7 +28,6 @@ describe("SegmentChart", () => {
             { question: "Q2 found everything", buckets: [{ label: "No", count: 2 }] },
           ],
           totalResponses: 3,
-          responseIds: ["resp-1"],
         }}
         synthetic={null}
       />,
@@ -36,7 +35,7 @@ describe("SegmentChart", () => {
     expect(screen.getByTestId("all-questions")).toBeTruthy();
     expect(screen.getByTestId("question-chart-0")).toBeTruthy();
     expect(screen.getByTestId("question-chart-1")).toBeTruthy();
-    expect(screen.getByTestId("response-ids")).toBeTruthy();
+    expect(screen.queryByTestId("response-ids")).toBeNull();
   });
 });
 

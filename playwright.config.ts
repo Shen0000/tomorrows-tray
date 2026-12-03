@@ -4,20 +4,18 @@ export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 1 : 0,
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: "http://127.0.0.1:3173",
     trace: "on-first-retry",
   },
   webServer: {
-    command: "npm run dev",
-    url: "http://127.0.0.1:3000",
-    reuseExistingServer: !process.env.CI,
+    command: "node e2e/start-server.mjs",
+    url: "http://127.0.0.1:3173/dashboard",
     timeout: 120_000,
-    env: {
-      ...process.env,
-      MOCK_FLASHPOINT: "1",
-    },
+    gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [{
+    name: "chromium",
+    use: { ...devices["Desktop Chrome"], channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL },
+  }],
 });

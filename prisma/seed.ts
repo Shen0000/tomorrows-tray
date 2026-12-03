@@ -18,7 +18,7 @@ const DEMO_SHOP = {
 };
 
 async function main() {
-  const existing = await prisma.shop.findFirst({ where: { name: DEMO_SHOP.name } });
+  const existing = await prisma.shop.findFirst({ where: { name: DEMO_SHOP.name, ownerUserId: null } });
   if (existing) {
     console.log(`Demo shop already seeded: ${existing.id}`);
     return existing;

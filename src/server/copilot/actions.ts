@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { usesDemoShop } from "@/lib/demoMode";
 import Anthropic from "@anthropic-ai/sdk";
 import { log } from "@/lib/log";
 import { prisma } from "../db";
-import { upsertLiveCampaign } from "../campaigns";
-import { upsertAnalyticsSnapshot, parseFrequencies } from "../analytics";
-import { getDemoShop, type DemoShop } from "../shops";
+import { getActiveCampaign, upsertLiveCampaign } from "../campaigns";
+import { refreshPanelSnapshot } from "../analyticsSync";
+import { isPublishedSurvey, OPEN_PANEL } from "../flashpoint/surveyData";
+import { legacyResearchMode } from "../researchPolicy";
+import type { ShopProfile } from "../shops";
 import { listWasteLogsToday } from "../waste";
-import { parseOrchestratorArtifacts } from "../flashpoint/parse";
+import { hasPublishedSurveyReply, parseOrchestratorArtifacts } from "../flashpoint/parse";
+import { ORCHESTRATOR_MODEL } from "@/lib/orchestrator";
+import { buildPrivateContext, choosePulseFocus } from "./privateContext";
 import { runResearch } from "../flashpoint/runResearch";
 import {
   baselineSystemPrompt,
@@ -13,7 +19,6 @@ import {
   finishPublishSystemPrompt,
   finishPublishUserGoal,
   prepNotesSystemPrompt,
-  prepNotesUserGoal,
   pulseSurveySystemPrompt,
   pulseSurveyUserGoal,
 } from "./prompts";
@@ -43,16 +48,49 @@ const PULSE_BUDGET = 2.0;
 const PULSE_FINISH_BUDGET = 1.0;
 const BASELINE_BUDGET = 0.7;
 
+function researchArtifacts(
+  result: Awaited<ReturnType<typeof runResearch>>,
+  tool: "tool_survey" | "panel",
+) {
+  const output = result.toolOutputs?.find(({ name }) => name === tool);
+  const artifacts = parseOrchestratorArtifacts(result.toolOutputs ? (output?.content ?? "") : result.output);
+  return { ...artifacts, conversationId: output?.conversationId ?? artifacts.conversationId };
+}
+
 function publishLooksIncomplete(text: string): boolean {
   return /not live|budget_exceeded|couldn't confirm|could not confirm|awaiting confirm|not published|treat it as not live|before the last confirmation/i.test(
     text,
   );
 }
 
+async function publishComplete(surveyId: string, result: Awaited<ReturnType<typeof runResearch>>) {
+  if (!result.toolOutputs) return !publishLooksIncomplete(result.output);
+  const survey = result.toolOutputs.find(({ name }) => name === "tool_survey");
+  const latestReply = survey?.content.split(/--- auto-confirm \d+ ---/).at(-1);
+  if (latestReply && hasPublishedSurveyReply(latestReply)) return true;
+  try {
+    return await isPublishedSurvey(surveyId);
+  } catch (error) {
+    log.warn("copilot", "publish status unavailable", { surveyId, error: String(error) });
+    return false;
+  }
+}
+
 export async function runCopilotAction(
   action: CopilotAction,
+  shop: ShopProfile,
 ): Promise<CopilotActionResult> {
-  const shop = await getDemoShop();
+  if (action !== "prep_notes" && legacyResearchMode() === "local") {
+    return {
+      action,
+      ok: false,
+      message: "Live survey and panel requests are disabled. Use Open research for a $0 plan and survey draft.",
+      spentUsdc: 0,
+      budgetUsdc: 0,
+      code: "PAID_RESEARCH_DISABLED",
+    };
+  }
+
   log.info("copilot", "action start", {
     action,
     shopId: shop.id,
@@ -95,13 +133,15 @@ export async function runCopilotAction(
   return result;
 }
 
-async function runPulseSurvey(shop: DemoShop): Promise<CopilotActionResult> {
+async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
   // If a prior run left publish mid-confirm, finish instead of spending on a redesign.
+  const demo = usesDemoShop();
   const draft = await prisma.campaign.findFirst({
     where: {
       shopId: shop.id,
       status: "DRAFT",
       conversationId: { not: null },
+      ...(demo ? {} : { claimKey: { not: null } }),
     },
     orderBy: { createdAt: "desc" },
   });
@@ -133,14 +173,17 @@ async function runPulseSurvey(shop: DemoShop): Promise<CopilotActionResult> {
   });
 
   try {
+    const claimKey = demo ? undefined : randomUUID();
+    const focus = await choosePulseFocus(shop, waste);
     const result = await runResearch({
-      systemPrompt: pulseSurveySystemPrompt(shop),
-      userGoal: pulseSurveyUserGoal(shop, waste),
+      action: "pulse",
+      systemPrompt: pulseSurveySystemPrompt(shop, claimKey),
+      userGoal: pulseSurveyUserGoal(shop, waste, focus),
       maxBudgetUsdc: PULSE_BUDGET,
       maxSteps: 14,
     });
 
-    const artifacts = parseOrchestratorArtifacts(result.output);
+    const artifacts = researchArtifacts(result, "tool_survey");
     log.info("copilot", "pulse: parsed artifacts", {
       ...artifacts,
       spentUsdc: result.spentUsdc,
@@ -160,18 +203,14 @@ async function runPulseSurvey(shop: DemoShop): Promise<CopilotActionResult> {
       };
     }
 
-    const incomplete = publishLooksIncomplete(result.output);
+    const incomplete = !(await publishComplete(artifacts.surveyId, result));
     const campaign = await upsertLiveCampaign({
       shopId: shop.id,
       surveyId: artifacts.surveyId,
       publicLinkUrl: artifacts.publicLinkUrl,
       conversationId: artifacts.conversationId,
+      claimKey,
       status: incomplete ? "DRAFT" : "LIVE",
-    });
-
-    await prisma.shop.update({
-      where: { id: shop.id },
-      data: { activeSurveyId: artifacts.surveyId },
     });
 
     log.info("copilot", "pulse: campaign persisted", {
@@ -224,14 +263,16 @@ async function finishPulsePublish(opts: {
   });
   try {
     const result = await runResearch({
+      action: "finish_publish",
+      flashpointTarget: opts,
       systemPrompt: finishPublishSystemPrompt(),
       userGoal: finishPublishUserGoal(opts),
       maxBudgetUsdc: PULSE_FINISH_BUDGET,
       maxSteps: 8,
     });
 
-    const incomplete = publishLooksIncomplete(result.output);
-    const artifacts = parseOrchestratorArtifacts(result.output);
+    const incomplete = !(await publishComplete(opts.surveyId, result));
+    const artifacts = researchArtifacts(result, "tool_survey");
     log.info("copilot", "pulse finish-publish result", {
       incomplete,
       artifacts,
@@ -240,15 +281,10 @@ async function finishPulsePublish(opts: {
 
     const campaign = await upsertLiveCampaign({
       shopId: opts.shopId,
-      surveyId: artifacts.surveyId ?? opts.surveyId,
+      surveyId: opts.surveyId,
       publicLinkUrl: artifacts.publicLinkUrl ?? opts.publicLinkUrl,
       conversationId: artifacts.conversationId ?? opts.conversationId,
       status: incomplete ? "DRAFT" : "LIVE",
-    });
-
-    await prisma.shop.update({
-      where: { id: opts.shopId },
-      data: { activeSurveyId: artifacts.surveyId ?? opts.surveyId },
     });
 
     if (incomplete) {
@@ -282,103 +318,75 @@ async function finishPulsePublish(opts: {
 }
 
 async function runNeighborhoodBaseline(
-  shop: DemoShop,
+  shop: ShopProfile,
 ): Promise<CopilotActionResult> {
-  log.info("copilot", "baseline start", {
-    zip: shop.zipCode,
-    activeSurveyId: shop.activeSurveyId,
-    budgetUsdc: BASELINE_BUDGET,
-  });
+  const surveyId = (await getActiveCampaign(shop.id))?.surveyId;
+  if (!surveyId) {
+    return {
+      action: "neighborhood_baseline",
+      ok: false,
+      message: "Publish a pulse survey before running the synthetic baseline.",
+      spentUsdc: 0,
+      budgetUsdc: BASELINE_BUDGET,
+      code: "NO_LIVE_SURVEY",
+    };
+  }
+
   try {
     const result = await runResearch({
+      action: "baseline",
+      flashpointTarget: { surveyId, zipCode: shop.zipCode },
       systemPrompt: baselineSystemPrompt(shop),
-      userGoal: baselineUserGoal(shop, shop.activeSurveyId),
+      userGoal: baselineUserGoal(shop, surveyId),
       maxBudgetUsdc: BASELINE_BUDGET,
       maxSteps: 12,
     });
 
-    const artifacts = parseOrchestratorArtifacts(result.output);
-    const surveyId = artifacts.surveyId ?? shop.activeSurveyId;
-    log.info("copilot", "baseline artifacts", {
-      ...artifacts,
-      surveyId,
-      spentUsdc: result.spentUsdc,
-    });
-
-    if (artifacts.panelId) {
-      await prisma.shop.update({
-        where: { id: shop.id },
-        data: { syntheticPanelId: artifacts.panelId },
-      });
-    }
-
-    if (surveyId) {
-      const freqMatch = result.output.match(/\{[\s\S]*"buckets"[\s\S]*\}/);
-      const rawJson =
-        freqMatch?.[0] ??
-        JSON.stringify({
-          question: "Synthetic baseline",
-          buckets: [
-            { label: "Yes", count: 18 },
-            { label: "Maybe", count: 8 },
-            { label: "No", count: 4 },
-          ],
-          source: "orchestrator",
-          note: result.output.slice(0, 500),
-        });
-
-      await upsertAnalyticsSnapshot({
-        surveyId,
-        sourceType: "SYNTHETIC",
-        rawJson,
-      });
-      log.info("copilot", "baseline snapshot upserted", { surveyId });
-    }
-
-    return {
-      action: "neighborhood_baseline",
-      ok: true,
-      message: result.output,
+    const { panelId, surveyId: reportedSurvey } = researchArtifacts(result, "panel");
+    const base = {
+      action: "neighborhood_baseline" as const,
       spentUsdc: result.spentUsdc,
       budgetUsdc: result.budgetUsdc,
       surveyId,
-      panelId: artifacts.panelId,
     };
+    if (!panelId || panelId === OPEN_PANEL || (reportedSurvey && reportedSurvey !== surveyId)) {
+      return {
+        ...base,
+        ok: false,
+        message: "Flashpoint did not return a synthetic panel for this survey.",
+        code: "NO_SYNTHETIC_PANEL",
+      };
+    }
+
+    await prisma.shop.update({
+      where: { id: shop.id },
+      data: { syntheticPanelId: panelId, syntheticSurveyId: surveyId },
+    });
+
+    try {
+      await refreshPanelSnapshot(shop.id, surveyId, panelId);
+    } catch (err) {
+      log.warn("copilot", "synthetic results pending", { surveyId, panelId, error: String(err) });
+      return {
+        ...base,
+        ok: true,
+        panelId,
+        message: "Synthetic results pending. Use Sync analytics to check again.",
+      };
+    }
+
+    return { ...base, ok: true, panelId, message: "Synthetic baseline synced." };
   } catch (err) {
     return budgetAwareError("neighborhood_baseline", err, BASELINE_BUDGET);
   }
 }
 
-async function runPrepNotes(shop: DemoShop): Promise<CopilotActionResult> {
+async function runPrepNotes(shop: ShopProfile): Promise<CopilotActionResult> {
   const waste = await listWasteLogsToday(shop.id);
-  let qrSummary = "(none)";
-  let synthSummary = "(none)";
-
-  if (shop.activeSurveyId) {
-    const [qr, synth] = await Promise.all([
-      prisma.analyticsSnapshot.findFirst({
-        where: { surveyId: shop.activeSurveyId, sourceType: "QR_REAL" },
-        orderBy: { syncedAt: "desc" },
-      }),
-      prisma.analyticsSnapshot.findFirst({
-        where: { surveyId: shop.activeSurveyId, sourceType: "SYNTHETIC" },
-        orderBy: { syncedAt: "desc" },
-      }),
-    ]);
-    if (qr) {
-      const f = parseFrequencies(qr.rawJson);
-      qrSummary = JSON.stringify(f);
-    }
-    if (synth) {
-      const f = parseFrequencies(synth.rawJson);
-      synthSummary = JSON.stringify(f);
-    }
-  }
-
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey || process.env.MOCK_FLASHPOINT === "1") {
+  if (!apiKey || legacyResearchMode() !== "paid") {
     log.info("copilot", "prep_notes: local fallback", {
-      reason: !apiKey ? "missing_api_key" : "MOCK_FLASHPOINT",
+      reason: !apiKey ? "missing_api_key" : legacyResearchMode(),
       wasteCount: waste.length,
     });
     const tips = buildLocalPrepFallback(waste);
@@ -395,13 +403,16 @@ async function runPrepNotes(shop: DemoShop): Promise<CopilotActionResult> {
     log.info("copilot", "prep_notes: calling Claude (no Flashpoint)");
     const anthropic = new Anthropic({ apiKey });
     const message = await anthropic.messages.create({
-      model: "claude-sonnet-5-5",
+      model: ORCHESTRATOR_MODEL,
       max_tokens: 800,
       system: prepNotesSystemPrompt(shop),
       messages: [
         {
           role: "user",
-          content: prepNotesUserGoal({ shop, waste, qrSummary, synthSummary }),
+          content: JSON.stringify({
+            ask: "Recommend tomorrow’s prep changes and what evidence would justify them.",
+            ...await buildPrivateContext(shop, waste),
+          }),
         },
       ],
     });
@@ -439,8 +450,7 @@ function buildLocalPrepFallback(
   if (!waste.length) {
     return [
       "• No waste logged today — keep standard prep.",
-      "• Watch afternoon croissants; historically soft after 3pm.",
-      "• Hold a small late-day pastry buffer for the promo window.",
+      "• Log sellouts and closing leftovers to establish a prep baseline.",
     ].join("\n");
   }
 

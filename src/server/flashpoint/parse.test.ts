@@ -3,6 +3,7 @@ import {
   extractPanelId,
   extractPublicUrl,
   extractSurveyId,
+  hasPublishedSurveyReply,
   parseOrchestratorArtifacts,
 } from "./parse";
 import pulseFixture from "./__fixtures__/orchestrator-pulse.json";
@@ -35,5 +36,15 @@ describe("flashpoint parse helpers", () => {
     expect(arts.panelId).toBe("panel_json_9");
     expect(arts.conversationId).toBe("conv_json_9");
     expect(arts.publicLinkUrl).toContain("https://example.com");
+  });
+});
+
+describe("MCP publication evidence", () => {
+  it("accepts explicit active status and rejects drafts or conditional copy", () => {
+    expect(hasPublishedSurveyReply('{"status":"active"}')).toBe(true);
+    expect(hasPublishedSurveyReply('{"message":"Published."}')).toBe(true);
+    expect(hasPublishedSurveyReply("Your survey is now live.")).toBe(true);
+    expect(hasPublishedSurveyReply('{"status":"draft","message":"The public link is live once published."}')).toBe(false);
+    expect(hasPublishedSurveyReply("The survey is not yet published.")).toBe(false);
   });
 });

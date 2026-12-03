@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { getDemoShop, DEMO_SHOP_NAME } from "./shops";
 import { prisma } from "./db";
 
@@ -10,7 +10,7 @@ describe("seed idempotency", () => {
     });
     expect(before).toBeGreaterThanOrEqual(1);
 
-    execSync("npx tsx prisma/seed.ts", {
+    execFileSync(process.execPath, ["--import", "tsx", "prisma/seed.ts"], {
       stdio: "pipe",
       env: process.env,
     });

@@ -77,3 +77,12 @@ export function parseOrchestratorArtifacts(
     publicLinkUrl: extractPublicUrl(text),
   };
 }
+
+/** A paid survey call can succeed even when the wallet cannot read the surveys REST API. */
+export function hasPublishedSurveyReply(content: string): boolean {
+  if (!content || /["'](?:survey_status|publication_status|status)["']\s*:\s*["'](?:draft|paused|completed|awaiting_publish_confirmation)["']/i.test(content) ||
+    /\b(?:not (?:yet )?(?:published|live|active)|unpublished|still (?:a )?draft|(?:once|when|after) (?:the survey is |it is |it’s |being )?published|(?:will|would) be published|scheduled to publish|ready to publish)\b/i.test(content)) return false;
+  if (/^published[.!]?$/i.test(content.trim()) || /["'](?:message|text)["']\s*:\s*["']published[.!]?["']/i.test(content)) return true;
+  if (/(?:["']?(?:survey_status|publication_status|status)["']?)\s*[:=]\s*["']?(?:active|published)["']?(?=[\s,}.\]]|$)/i.test(content)) return true;
+  return /\b(?:published (?:successfully|and (?:is )?live|your survey|the survey|pulse survey)|(?:survey|public link) (?:is now |is already |is )(?:live|active|published)|(?:survey|public link) has been published|the survey went live)\b/i.test(content);
+}

@@ -8,6 +8,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "db:push": "prisma db push",
+    "db:upgrade-phase1": "prisma generate && node --import tsx scripts/upgrade-phase1.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "rm -f prisma/dev.db prisma/dev.db-journal prisma/dev.db-wal && prisma db push && tsx prisma/seed.ts",
     "test": "vitest run",
@@ -23,6 +24,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
+    "@clerk/nextjs": "^7.10.13",
     "@prisma/client": "^6.19.0",
     "@x402/core": "2.33.0",
     "@x402/evm": "2.33.0",

@@ -1,5 +1,5 @@
+import { usesDemoShop } from "@/lib/demoMode";
 import { prisma } from "./db";
-import { ensurePendingRedemption } from "./claim";
 import { log } from "@/lib/log";
 
 export type SnapshotSourceType = "QR_REAL" | "SYNTHETIC";
@@ -9,23 +9,30 @@ export type FrequencyBucket = {
   count: number;
 };
 
-export type ParsedFrequencies = {
+export type QuestionFrequency = {
+  questionId?: string;
   question?: string;
   buckets: FrequencyBucket[];
-  /** All questions when the payload includes multiple. */
-  questions?: Array<{ question?: string; buckets: FrequencyBucket[] }>;
   totalResponses?: number;
 };
 
+export type ParsedFrequencies = QuestionFrequency & {
+  questions?: QuestionFrequency[];
+};
+
 export async function upsertAnalyticsSnapshot(opts: {
+  shopId: string;
   surveyId: string;
   sourceType: SnapshotSourceType;
+  panelId: string;
   rawJson: string;
 }) {
   const existing = await prisma.analyticsSnapshot.findFirst({
     where: {
+      shopId: opts.shopId,
       surveyId: opts.surveyId,
       sourceType: opts.sourceType,
+      panelId: opts.panelId,
     },
     orderBy: { syncedAt: "desc" },
   });
@@ -42,23 +49,28 @@ export async function upsertAnalyticsSnapshot(opts: {
 
   return prisma.analyticsSnapshot.create({
     data: {
+      shopId: opts.shopId,
       surveyId: opts.surveyId,
       sourceType: opts.sourceType,
+      panelId: opts.panelId,
       rawJson: opts.rawJson,
     },
   });
 }
 
-export async function getLatestSnapshotPair(surveyId: string) {
+export async function getLatestSnapshotPair(shopId: string, surveyId: string, syntheticPanelId: string | null) {
+  const scope = usesDemoShop() ? { OR: [{ shopId }, { shopId: null }] } : { shopId };
   const [qr, synthetic] = await Promise.all([
     prisma.analyticsSnapshot.findFirst({
-      where: { surveyId, sourceType: "QR_REAL" },
+      where: { ...scope, surveyId, sourceType: "QR_REAL", panelId: "open" },
       orderBy: { syncedAt: "desc" },
     }),
-    prisma.analyticsSnapshot.findFirst({
-      where: { surveyId, sourceType: "SYNTHETIC" },
-      orderBy: { syncedAt: "desc" },
-    }),
+    syntheticPanelId
+      ? prisma.analyticsSnapshot.findFirst({
+          where: { ...scope, surveyId, sourceType: "SYNTHETIC", panelId: syntheticPanelId },
+          orderBy: { syncedAt: "desc" },
+        })
+      : null,
   ]);
   return { qr, synthetic };
 }
@@ -115,7 +127,7 @@ function extractFrequencies(data: unknown): ParsedFrequencies {
   if (Array.isArray(data)) {
     const questions = data
       .map((item) => questionFromUnknown(item))
-      .filter((q): q is { question?: string; buckets: FrequencyBucket[] } => !!q);
+      .filter((q): q is QuestionFrequency => !!q);
     return packQuestions(questions, undefined);
   }
 
@@ -132,7 +144,7 @@ function extractFrequencies(data: unknown): ParsedFrequencies {
       questions: Array.isArray(obj.questions)
         ? obj.questions
             .map((q) => questionFromUnknown(q))
-            .filter((q): q is { question?: string; buckets: FrequencyBucket[] } => !!q)
+            .filter((q): q is QuestionFrequency => !!q)
         : undefined,
     };
   }
@@ -159,7 +171,7 @@ function extractFrequencies(data: unknown): ParsedFrequencies {
     if (obj.frequencies.some((f) => f && typeof f === "object" && "distribution" in (f as object))) {
       const questions = obj.frequencies
         .map((item) => questionFromUnknown(item))
-        .filter((q): q is { question?: string; buckets: FrequencyBucket[] } => !!q);
+        .filter((q): q is QuestionFrequency => !!q);
       return packQuestions(questions, totalResponses);
     }
     return {
@@ -173,7 +185,7 @@ function extractFrequencies(data: unknown): ParsedFrequencies {
   if (Array.isArray(obj.questions) && obj.questions.length > 0) {
     const questions = obj.questions
       .map((item) => questionFromUnknown(item))
-      .filter((q): q is { question?: string; buckets: FrequencyBucket[] } => !!q);
+      .filter((q): q is QuestionFrequency => !!q);
     return packQuestions(questions, totalResponses);
   }
 
@@ -187,7 +199,7 @@ function extractFrequencies(data: unknown): ParsedFrequencies {
 }
 
 function packQuestions(
-  questions: Array<{ question?: string; buckets: FrequencyBucket[] }>,
+  questions: Array<QuestionFrequency>,
   totalResponses: number | undefined,
 ): ParsedFrequencies {
   const usable = questions.filter((q) => q.buckets.length > 0);
@@ -205,12 +217,19 @@ function packQuestions(
 
 function questionFromUnknown(
   item: unknown,
-): { question?: string; buckets: FrequencyBucket[] } | null {
+): QuestionFrequency | null {
   if (!item || typeof item !== "object") return null;
   const row = item as Record<string, unknown>;
+  const metadata = {
+    questionId: typeof row.question_id === "string"
+      ? row.question_id
+      : typeof row.questionId === "string" ? row.questionId : undefined,
+    totalResponses: readTotalResponses(row),
+  };
 
   if (Array.isArray(row.distribution)) {
     return {
+      ...metadata,
       question:
         (typeof row.text === "string" && row.text) ||
         (typeof row.label === "string" && row.label) ||
@@ -231,6 +250,7 @@ function questionFromUnknown(
 
   if (Array.isArray(row.options)) {
     return {
+      ...metadata,
       question:
         (typeof row.text === "string" && row.text) ||
         (typeof row.question === "string" && row.question) ||
@@ -241,6 +261,7 @@ function questionFromUnknown(
 
   if (Array.isArray(row.buckets)) {
     return {
+      ...metadata,
       question:
         (typeof row.question === "string" && row.question) ||
         (typeof row.text === "string" && row.text) ||
@@ -251,6 +272,7 @@ function questionFromUnknown(
 
   if (Array.isArray(row.frequencies)) {
     return {
+      ...metadata,
       question:
         (typeof row.text === "string" && row.text) ||
         (typeof row.question === "string" && row.question) ||
@@ -265,7 +287,7 @@ function questionFromUnknown(
 function questionFromMapEntry(
   key: string,
   value: unknown,
-): { question?: string; buckets: FrequencyBucket[] } {
+): QuestionFrequency {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { question: key, buckets: [] };
   }
@@ -324,7 +346,7 @@ function normalizeBuckets(items: unknown[]): FrequencyBucket[] {
 export function normalizeAnalyticsPayload(raw: unknown): {
   question?: string;
   buckets: FrequencyBucket[];
-  questions: Array<{ question?: string; buckets: FrequencyBucket[] }>;
+  questions: Array<QuestionFrequency>;
   totalResponses?: number;
   responseIds: string[];
   raw: unknown;
@@ -361,23 +383,6 @@ export function normalizeAnalyticsPayload(raw: unknown): {
     responseIds,
     raw: normalized,
   };
-}
-
-export async function syncResponseIdsForCampaign(opts: {
-  campaignId: string;
-  responseIds: string[];
-}): Promise<{ upserted: number }> {
-  let upserted = 0;
-  for (const responseId of opts.responseIds) {
-    const trimmed = responseId.trim();
-    if (!trimmed) continue;
-    const result = await ensurePendingRedemption({
-      campaignId: opts.campaignId,
-      flashpointResponseId: trimmed,
-    });
-    if (result.created) upserted += 1;
-  }
-  return { upserted };
 }
 
 export function extractResponseIds(raw: unknown): string[] {
@@ -426,39 +431,4 @@ export function extractResponseIds(raw: unknown): string[] {
 
   visit(raw);
   return [...ids];
-}
-
-export async function countQrResponses(surveyId: string | null): Promise<number> {
-  if (!surveyId) return 0;
-
-  const redemptionCount = await prisma.redemption.count({
-    where: { campaign: { surveyId } },
-  });
-
-  const snap = await prisma.analyticsSnapshot.findFirst({
-    where: { surveyId, sourceType: "QR_REAL" },
-    orderBy: { syncedAt: "desc" },
-  });
-  if (snap) {
-    const freqs = parseFrequencies(snap.rawJson);
-    if (typeof freqs.totalResponses === "number" && freqs.totalResponses > 0) {
-      return Math.max(freqs.totalResponses, redemptionCount);
-    }
-  }
-
-  return redemptionCount;
-}
-
-export async function countSyntheticCompletes(surveyId: string | null): Promise<number> {
-  if (!surveyId) return 0;
-  const snap = await prisma.analyticsSnapshot.findFirst({
-    where: { surveyId, sourceType: "SYNTHETIC" },
-    orderBy: { syncedAt: "desc" },
-  });
-  if (!snap) return 0;
-  const freqs = parseFrequencies(snap.rawJson);
-  if (typeof freqs.totalResponses === "number" && freqs.totalResponses > 0) {
-    return freqs.totalResponses;
-  }
-  return freqs.buckets.reduce((a, b) => a + b.count, 0);
 }

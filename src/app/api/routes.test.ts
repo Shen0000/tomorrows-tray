@@ -3,6 +3,8 @@ import {
   resetResearchRunner,
   setResearchRunner,
 } from "@/server/flashpoint/runResearch";
+import baselineFixture from "@/server/flashpoint/__fixtures__/orchestrator-baseline.json";
+import { GET as getDashboard } from "./dashboard/route";
 import pulseFixture from "@/server/flashpoint/__fixtures__/orchestrator-pulse.json";
 import { ensurePendingRedemption } from "@/server/claim";
 import { upsertLiveCampaign } from "@/server/campaigns";
@@ -118,30 +120,16 @@ describe("API route handlers", () => {
     expect(body.promoCode).toMatch(/^SP-/);
   });
 
-  it("POST /api/analytics/sync works with mock façade", async () => {
-    setResearchRunner(async () => ({
-      output: JSON.stringify({
-        question: "Deal?",
-        buckets: [
-          { label: "Yes", count: 2 },
-          { label: "No", count: 1 },
-        ],
-        responses: [{ response_id: `resp_sync_${Date.now()}` }],
-      }),
-      spentUsdc: 0.5,
-      budgetUsdc: 0.55,
-      stepsUsed: 2,
-    }));
+  it("syncs public responses and the configured synthetic panel independently", async () => {
+    setResearchRunner(async (options) => options.action === "baseline" ? baselineFixture : pulseFixture);
+    for (const action of ["pulse_survey", "neighborhood_baseline"]) {
+      const result = await postCopilot(jsonRequest("http://localhost/api/copilot", { action }));
+      expect(result.status).toBe(200);
+    }
 
-    // ensure active survey
-    await postCopilot(
-      jsonRequest("http://localhost/api/copilot", { action: "pulse_survey" }),
-    );
-
-    const res = await postSync();
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; surveyId: string };
-    expect(body.ok).toBe(true);
-    expect(body.surveyId).toBeTruthy();
+    expect((await postSync()).status).toBe(200);
+    const dashboard = await (await getDashboard()).json();
+    expect(dashboard.metrics).toMatchObject({ qrResponses: 4, syntheticCompletes: 30 });
+    expect(dashboard.chart.qr).not.toHaveProperty("responseIds");
   });
 });

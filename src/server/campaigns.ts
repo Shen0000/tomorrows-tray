@@ -1,5 +1,4 @@
 import { prisma } from "./db";
-import { getDemoShop } from "./shops";
 
 export type UpsertLiveCampaignInput = {
   shopId: string;
@@ -8,6 +7,7 @@ export type UpsertLiveCampaignInput = {
   rewardOfferText?: string;
   maxRedemptions?: number;
   conversationId?: string | null;
+  claimKey?: string;
   /** Defaults to LIVE. Use DRAFT when publish confirm did not finish. */
   status?: "DRAFT" | "LIVE" | "CLOSED";
 };
@@ -20,58 +20,59 @@ export async function upsertLiveCampaign(input: UpsertLiveCampaignInput) {
   const maxRedemptions = input.maxRedemptions ?? 25;
   const status = input.status ?? "LIVE";
 
-  const existing = await prisma.campaign.findFirst({
-    where: { shopId: input.shopId, surveyId: input.surveyId },
-  });
-
-  if (existing) {
-    return prisma.campaign.update({
-      where: { id: existing.id },
-      data: {
-        publicLinkUrl: input.publicLinkUrl,
-        rewardOfferText,
-        maxRedemptions,
-        conversationId: input.conversationId ?? existing.conversationId,
-        status,
-      },
+  return prisma.$transaction(async (transaction) => {
+    const researchJob = await transaction.researchJob.findFirst({
+      where: { surveyId: input.surveyId, maxBudgetUsdc: { gt: 0 } },
+      select: { id: true },
     });
-  }
+    if (researchJob) throw new Error("Flashpoint returned a survey already linked to open research.");
 
-  if (status === "LIVE") {
-    await prisma.campaign.updateMany({
-      where: { shopId: input.shopId, status: "LIVE" },
-      data: { status: "CLOSED" },
+    const existing = await transaction.campaign.findFirst({
+      where: { surveyId: input.surveyId },
     });
-  }
+    if (existing && existing.shopId !== input.shopId) {
+      throw new Error("Flashpoint returned a survey already linked to another shop.");
+    }
+    if (existing?.claimKey && input.claimKey && existing.claimKey !== input.claimKey) {
+      throw new Error("Flashpoint returned an existing survey when creating a new pulse.");
+    }
 
-  return prisma.campaign.create({
-    data: {
-      shopId: input.shopId,
-      surveyId: input.surveyId,
+    if (status === "LIVE") {
+      await transaction.campaign.updateMany({
+        where: { shopId: input.shopId, status: "LIVE", surveyId: { not: input.surveyId } },
+        data: { status: "CLOSED" },
+      });
+      await transaction.shop.update({
+        where: { id: input.shopId },
+        data: { activeSurveyId: input.surveyId },
+      });
+    }
+    const data = {
       publicLinkUrl: input.publicLinkUrl,
       rewardOfferText,
       maxRedemptions,
-      conversationId: input.conversationId ?? null,
+      conversationId: input.conversationId ?? existing?.conversationId ?? null,
+      claimKey: input.claimKey ?? existing?.claimKey,
       status,
-    },
+    };
+    return existing
+      ? transaction.campaign.update({ where: { id: existing.id }, data })
+      : transaction.campaign.create({
+          data: { ...data, shopId: input.shopId, surveyId: input.surveyId },
+        });
   });
 }
 
-export async function getActiveCampaign(shopId?: string) {
-  const shop = shopId
-    ? { id: shopId }
-    : await getDemoShop();
-
+export async function getActiveCampaign(shopId: string) {
   return prisma.campaign.findFirst({
-    where: { shopId: shop.id, status: "LIVE" },
+    where: { shopId, status: "LIVE" },
     orderBy: { createdAt: "desc" },
   });
 }
 
-export async function listCampaigns(shopId?: string) {
-  const shop = shopId ? { id: shopId } : await getDemoShop();
+export async function listCampaigns(shopId: string) {
   return prisma.campaign.findMany({
-    where: { shopId: shop.id },
+    where: { shopId },
     orderBy: { createdAt: "desc" },
   });
 }

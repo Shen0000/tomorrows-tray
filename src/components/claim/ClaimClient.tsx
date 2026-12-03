@@ -9,6 +9,7 @@ type ClaimOk = {
   promoCode: string;
   rewardOfferText: string;
   alreadyMinted: boolean;
+  redeemed: boolean;
 };
 
 type ClaimErr = {
@@ -20,6 +21,7 @@ type ClaimErr = {
 export function ClaimClient() {
   const params = useSearchParams();
   const responseId = params.get("response_id") ?? "";
+  const claimKey = params.get("campaign");
   const [result, setResult] = useState<ClaimOk | ClaimErr | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -29,7 +31,7 @@ export function ClaimClient() {
         const res = await fetch("/api/claim", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ response_id: id }),
+          body: JSON.stringify({ response_id: id, campaign: claimKey }),
         });
         const data = (await res.json()) as ClaimOk | ClaimErr;
         setResult(data);
@@ -47,7 +49,7 @@ export function ClaimClient() {
       claim(responseId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- claim once on mount when id present
-  }, [responseId]);
+  }, [responseId, claimKey]);
 
   return (
     <div className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-16">
@@ -58,7 +60,7 @@ export function ClaimClient() {
         Claim your late-day deal
       </h1>
       <p className="mt-2 text-ink-muted">
-        Finish the pulse survey first. We mint one promo per synced response.
+        Complete the pulse survey to get your one-time promo code.
       </p>
 
       {!responseId ? (
@@ -81,10 +83,10 @@ export function ClaimClient() {
           <p className="text-xs tracking-wide text-ink-muted uppercase">
             {result.alreadyMinted ? "Your code (already minted)" : "Your code"}
           </p>
-          <p className="mt-2 font-[family-name:var(--font-fraunces)] text-4xl tracking-wide text-teal">
+          <p className="mt-2 break-all font-[family-name:var(--font-fraunces)] text-4xl tracking-wide text-teal" data-testid="promo-code">
             {result.promoCode}
           </p>
-          <p className="mt-4 text-ink">{result.rewardOfferText}</p>
+          <p className="mt-4 text-ink">{result.redeemed ? "This code has already been redeemed." : result.rewardOfferText}</p>
         </div>
       ) : null}
 

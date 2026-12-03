@@ -15,7 +15,7 @@ import {
 } from "./flashpointClient";
 import { log } from "./log";
 
-export const ORCHESTRATOR_MODEL = "claude-sonnet-5-5";
+export const ORCHESTRATOR_MODEL = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
 
 const FLASHPOINT_POLICY_APPENDIX = `
 ## Flashpoint MCP operating rules
@@ -193,6 +193,17 @@ export type OrchestratorStepLog = {
   textPreview?: string;
 };
 
+type ToolOutput = {
+  name: string;
+  content: string;
+  conversationId: string | null;
+};
+
+export type ScopedTools = {
+  names: string[];
+  inputFor: (name: string, completed: readonly ToolOutput[]) => Record<string, unknown> | null;
+};
+
 export type RunFlashpointOrchestratorOptions = {
   systemPrompt: string;
   userGoal: string;
@@ -203,6 +214,7 @@ export type RunFlashpointOrchestratorOptions = {
   /** Optional override; defaults to WALLET_PRIVATE_KEY via FlashpointMCPClient */
   walletPrivateKey?: `0x${string}`;
   onStepLog?: (step: OrchestratorStepLog) => void;
+  scopedTools?: ScopedTools;
 };
 
 export type RunFlashpointOrchestratorResult = {
@@ -210,6 +222,7 @@ export type RunFlashpointOrchestratorResult = {
   spentUsdc: number;
   budgetUsdc: number;
   stepsUsed: number;
+  toolOutputs?: ToolOutput[];
 };
 
 function textFromContent(content: ContentBlock[]): string {
@@ -256,7 +269,8 @@ export async function runFlashpointOrchestrator(
   });
 
   const anthropic = new Anthropic({ apiKey });
-  const tools: AnthropicTool[] = await fpClient.listTools();
+  const tools: AnthropicTool[] = (await fpClient.listTools())
+    .filter(({ name }) => !opts.scopedTools || opts.scopedTools.names.includes(name));
   log.info("orch", "tools listed", {
     count: tools.length,
     names: tools.map((t) => t.name),
@@ -271,6 +285,8 @@ export async function runFlashpointOrchestrator(
   let stepsUsed = 0;
   let lastConversationId: string | null = null;
   let finalOutput = "";
+  const toolOutputs: ToolOutput[] = [];
+  const scopedCalls = new Set<string>();
 
   while (stepsUsed < opts.maxSteps) {
     stepsUsed += 1;
@@ -338,6 +354,22 @@ export async function runFlashpointOrchestrator(
 
     for (const toolUse of toolUses) {
       let input = asToolInput(toolUse.input);
+      if (opts.scopedTools) {
+        const scopedInput = !scopedCalls.has(toolUse.name) && opts.scopedTools.names.includes(toolUse.name)
+          ? opts.scopedTools.inputFor(toolUse.name, toolOutputs)
+          : null;
+        if (!scopedInput) {
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: toolUse.id,
+            content: "This call is outside the current research action.",
+            is_error: true,
+          });
+          continue;
+        }
+        scopedCalls.add(toolUse.name);
+        input = scopedInput;
+      }
 
       // Help multi-turn confirmations: if Claude forgot conversation_id but we have one, inject it for known threaded tools.
       if (
@@ -388,7 +420,8 @@ export async function runFlashpointOrchestrator(
 
       // Efficient path per Flashpoint docs: one batched brief, then confirm(s)
       // on the same conversation_id — drain gates here instead of extra Claude turns.
-      const drained = result.isError
+      const drained: Awaited<ReturnType<typeof drainConfirmGates>> = result.isError ||
+        Boolean(opts.scopedTools && toolUse.name !== "tool_survey")
         ? {
             content: result.content,
             conversationId: lastConversationId,
@@ -398,13 +431,21 @@ export async function runFlashpointOrchestrator(
             fpClient,
             toolName: toolUse.name,
             content: result.content,
-            conversationId: lastConversationId,
+            conversationId: opts.scopedTools ? result.conversationId ?? null : lastConversationId,
             surveyId:
               (typeof input.survey_id === "string" && input.survey_id) ||
               extractSurveyIdFromText(result.content),
             onStepLog,
             step: stepsUsed,
           });
+
+      if (!result.isError && opts.scopedTools) {
+        toolOutputs.push({
+          name: toolUse.name,
+          content: drained.content,
+          conversationId: drained.conversationId,
+        });
+      }
 
       if (drained.conversationId) {
         lastConversationId = drained.conversationId;
@@ -467,5 +508,6 @@ export async function runFlashpointOrchestrator(
     spentUsdc: summary.spentUsdc,
     budgetUsdc: summary.budgetUsdc,
     stepsUsed,
+    toolOutputs: opts.scopedTools ? toolOutputs : undefined,
   };
 }

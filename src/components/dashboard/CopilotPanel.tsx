@@ -18,6 +18,7 @@ type CopilotResult = {
 };
 
 type Props = {
+  mode: "local" | "mock" | "paid";
   onResult?: (result: CopilotResult & { action: Action }) => void;
 };
 
@@ -39,7 +40,7 @@ const CHIPS: { action: Action; label: string; hint: string }[] = [
   },
 ];
 
-export function CopilotPanel({ onResult }: Props) {
+export function CopilotPanel({ mode, onResult }: Props) {
   const [pending, startTransition] = useTransition();
   const [active, setActive] = useState<Action | null>(null);
   const [result, setResult] = useState<(CopilotResult & { action: Action }) | null>(
@@ -47,6 +48,7 @@ export function CopilotPanel({ onResult }: Props) {
   );
 
   function run(action: Action) {
+    if (action !== "prep_notes" && mode === "local") return;
     setActive(action);
     setResult(null);
     startTransition(async () => {
@@ -85,7 +87,11 @@ export function CopilotPanel({ onResult }: Props) {
           Copilot
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Fixed research chips. Pulse and baseline spend USDC via Flashpoint.
+          {mode === "local"
+            ? "Local prep notes are available. Use Open research to plan a survey."
+            : mode === "mock"
+              ? "Survey and baseline actions use local fixtures."
+              : "Live pulse and baseline actions spend USDC via Flashpoint. Claude prep notes can incur API charges."}
         </p>
       </div>
 
@@ -95,7 +101,7 @@ export function CopilotPanel({ onResult }: Props) {
             key={chip.action}
             type="button"
             variant={chip.action === "prep_notes" ? "secondary" : "default"}
-            disabled={pending}
+            disabled={pending || (mode === "local" && chip.action !== "prep_notes")}
             onClick={() => run(chip.action)}
             data-testid={`copilot-${chip.action}`}
             className="justify-start sm:max-w-xs"
@@ -105,7 +111,10 @@ export function CopilotPanel({ onResult }: Props) {
                 {pending && active === chip.action ? "Working…" : chip.label}
               </span>
               <span className="text-[11px] font-normal opacity-80">
-                {chip.hint}
+                {mode === "paid"
+                  ? chip.hint
+                  : chip.action === "prep_notes" ? "Local rules · $0"
+                    : mode === "mock" ? "Demo fixture · $0" : "Live credentials required"}
               </span>
             </span>
           </Button>

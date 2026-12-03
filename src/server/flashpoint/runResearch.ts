@@ -4,51 +4,78 @@ import {
   type RunFlashpointOrchestratorResult,
 } from "@/lib/orchestrator";
 import { log } from "@/lib/log";
+import { legacyResearchMode } from "../researchPolicy";
+import { reserveDemoBudget } from "./demoBudget";
 import pulseFixture from "./__fixtures__/orchestrator-pulse.json";
 import baselineFixture from "./__fixtures__/orchestrator-baseline.json";
 
+type ResearchOptions = RunFlashpointOrchestratorOptions & {
+  action: "pulse" | "finish_publish" | "baseline";
+  flashpointTarget?: {
+    surveyId: string;
+    conversationId?: string;
+    zipCode?: string;
+  };
+};
+
 export type ResearchRunner = (
-  opts: RunFlashpointOrchestratorOptions,
+  opts: ResearchOptions,
 ) => Promise<RunFlashpointOrchestratorResult>;
 
 async function mockResearchRunner(
-  opts: RunFlashpointOrchestratorOptions,
+  opts: ResearchOptions,
 ): Promise<RunFlashpointOrchestratorResult> {
-  const blob = `${opts.systemPrompt}\n${opts.userGoal}`;
-  let kind = "pulse";
-  let result: RunFlashpointOrchestratorResult = pulseFixture;
-  if (/synthetic|baseline|demographics|panel/i.test(blob)) {
-    kind = "baseline";
-    result = baselineFixture;
-  } else if (/sync|frequencies|response_id/i.test(blob)) {
-    kind = "sync";
-    result = {
-      output: JSON.stringify({
-        question: "Would you buy a late-day pastry deal?",
-        buckets: [
-          { label: "Yes", count: 3 },
-          { label: "Maybe", count: 1 },
-          { label: "No", count: 0 },
-        ],
-        responses: [{ response_id: "resp_mock_e2e_001" }],
-      }),
-      spentUsdc: 0,
-      budgetUsdc: opts.maxBudgetUsdc,
-      stepsUsed: 1,
-    };
+  const fixture = opts.action === "baseline" ? baselineFixture : pulseFixture;
+  return { ...fixture, spentUsdc: 0, budgetUsdc: opts.maxBudgetUsdc };
+}
+
+function scopeResearchTools(options: ResearchOptions): NonNullable<RunFlashpointOrchestratorOptions["scopedTools"]> {
+  const target = options.flashpointTarget;
+  switch (options.action) {
+    case "pulse":
+      return {
+        names: ["tool_survey"],
+        inputFor: () => ({ brief: `${options.systemPrompt}\n\n${options.userGoal}` }),
+      };
+    case "finish_publish":
+      if (!target?.conversationId) throw new Error("A saved publish conversation is required.");
+      return {
+        names: ["tool_survey"],
+        inputFor: () => ({
+          brief: "confirm",
+          survey_id: target.surveyId,
+          conversation_id: target.conversationId,
+        }),
+      };
+    case "baseline":
+      if (!target?.zipCode) throw new Error("A live survey and ZIP code are required.");
+      return {
+        names: ["demographics", "panel"],
+        inputFor: (name, completed) => {
+          if (name === "demographics") return { location: target.zipCode };
+          const demographics = completed.find((result) => result.name === "demographics");
+          if (!demographics) return null;
+          return {
+            action: "create_and_run",
+            name: "ShelfPulse neighborhood baseline",
+            num_respondents: 30,
+            survey_id: target.surveyId,
+            research_objective: "Compare local synthetic demand patterns with a counter survey.",
+            context: demographics.content.slice(0, 12_000),
+          };
+        },
+      };
   }
-  log.info("research", "MOCK_FLASHPOINT fixture", {
-    kind,
-    maxBudgetUsdc: opts.maxBudgetUsdc,
-  });
-  return result;
 }
 
 function defaultRunner(): ResearchRunner {
   if (process.env.MOCK_FLASHPOINT === "1") {
     return mockResearchRunner;
   }
-  return runFlashpointOrchestrator;
+  return (options) => runFlashpointOrchestrator({
+    ...options,
+    scopedTools: scopeResearchTools(options),
+  });
 }
 
 let researchRunner: ResearchRunner = defaultRunner();
@@ -67,7 +94,7 @@ export function getResearchRunner(): ResearchRunner {
 }
 
 export async function runResearch(
-  opts: RunFlashpointOrchestratorOptions,
+  opts: ResearchOptions,
 ): Promise<RunFlashpointOrchestratorResult> {
   const mocked = process.env.MOCK_FLASHPOINT === "1";
   log.info("research", "runResearch", {
@@ -76,6 +103,10 @@ export async function runResearch(
     maxSteps: opts.maxSteps,
     goalPreview: log.preview(opts.userGoal, 200),
   });
+  if (!mocked) {
+    if (legacyResearchMode() !== "paid") throw new Error("Paid research is disabled.");
+    await reserveDemoBudget(opts.maxBudgetUsdc);
+  }
   const started = Date.now();
   const result = await researchRunner(opts);
   log.info("research", "runResearch finished", {

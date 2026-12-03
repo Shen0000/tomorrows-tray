@@ -1,45 +1,27 @@
 import { NextResponse } from "next/server";
-import { log } from "@/lib/log";
-import { claimByResponseId } from "@/server/claim";
+import { claimByResponseId, type ClaimResult } from "@/server/claim";
+
+function respond(result: ClaimResult) {
+  const status = result.ok ? 200 : {
+    MISSING_RESPONSE_ID: 400,
+    UNKNOWN_RESPONSE: 404,
+    VERIFY_UNAVAILABLE: 503,
+    OFFER_LIMIT: 410,
+  }[result.code];
+  return NextResponse.json(result, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const responseId = searchParams.get("response_id");
-  log.info("api", "GET /api/claim", { responseId });
-  const result = await claimByResponseId(responseId);
-  if (!result.ok) {
-    const status =
-      result.code === "MISSING_RESPONSE_ID"
-        ? 400
-        : result.code === "UNKNOWN_RESPONSE"
-          ? 404
-          : 400;
-    log.warn("api", `GET /api/claim → ${status}`, { code: result.code });
-    return NextResponse.json(result, { status });
-  }
-  return NextResponse.json(result);
+  const params = new URL(request.url).searchParams;
+  return respond(await claimByResponseId(params.get("response_id"), params.get("campaign")));
 }
 
 export async function POST(request: Request) {
-  let responseId: string | null = null;
-  try {
-    const body = (await request.json()) as { response_id?: string };
-    responseId = body.response_id ?? null;
-  } catch {
-    responseId = null;
-  }
-
-  log.info("api", "POST /api/claim", { responseId });
-  const result = await claimByResponseId(responseId);
-  if (!result.ok) {
-    const status =
-      result.code === "MISSING_RESPONSE_ID"
-        ? 400
-        : result.code === "UNKNOWN_RESPONSE"
-          ? 404
-          : 400;
-    log.warn("api", `POST /api/claim → ${status}`, { code: result.code });
-    return NextResponse.json(result, { status });
-  }
-  return NextResponse.json(result);
+  const body = await request.json().catch(() => null) as { response_id?: unknown; campaign?: unknown } | null;
+  const responseId = typeof body?.response_id === "string" ? body.response_id : null;
+  const claimKey = typeof body?.campaign === "string" ? body.campaign : null;
+  return respond(await claimByResponseId(responseId, claimKey));
 }
