@@ -24,19 +24,24 @@ export function QuickLog({ menuItems, onLogged }: Props) {
   function submit() {
     setError(null);
     setOk(null);
+    const qty = status === "SOLD_OUT" ? 1 : quantity;
     startTransition(async () => {
       try {
         const res = await fetch("/api/waste", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ itemName, status, quantity }),
+          body: JSON.stringify({ itemName, status, quantity: qty }),
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) {
           setError(data.error ?? "Failed to log");
           return;
         }
-        setOk(`Logged ${quantity}× ${itemName} (${status.replace("_", " ")})`);
+        setOk(
+          status === "SOLD_OUT"
+            ? `Logged sold out: ${itemName}`
+            : `Logged ${qty}× ${itemName} leftover`,
+        );
         onLogged?.();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Network error");
@@ -54,11 +59,11 @@ export function QuickLog({ menuItems, onLogged }: Props) {
           Quick log
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Item → status → qty. Three taps to capture unmet demand or surplus.
+          Item → status{status === "LEFTOVER" ? " → qty" : ""}. Capture unmet demand or surplus.
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className={`grid gap-3 ${status === "LEFTOVER" ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         <label className="block text-sm">
           <span className="mb-1 block text-ink-muted">Item</span>
           <select
@@ -96,18 +101,20 @@ export function QuickLog({ menuItems, onLogged }: Props) {
           </div>
         </fieldset>
 
-        <label className="block text-sm">
-          <span className="mb-1 block text-ink-muted">Qty</span>
-          <input
-            type="number"
-            min={1}
-            max={1000}
-            className="h-10 w-full rounded-md border border-line bg-white/80 px-3"
-            value={quantity}
-            onChange={(e) => setQuantity(Number(e.target.value) || 1)}
-            data-testid="quick-log-qty"
-          />
-        </label>
+        {status === "LEFTOVER" ? (
+          <label className="block text-sm">
+            <span className="mb-1 block text-ink-muted">Qty</span>
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              className="h-10 w-full rounded-md border border-line bg-white/80 px-3"
+              value={quantity}
+              onChange={(e) => setQuantity(Number(e.target.value) || 1)}
+              data-testid="quick-log-qty"
+            />
+          </label>
+        ) : null}
       </div>
 
       <Button

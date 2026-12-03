@@ -3,18 +3,19 @@ import {
   type RunFlashpointOrchestratorOptions,
   type RunFlashpointOrchestratorResult,
 } from "@/lib/orchestrator";
+import { FLASHPOINT_PUBLISH_CONFIRM_BRIEF } from "@/lib/flashpointConfirm";
 import { log } from "@/lib/log";
 import { legacyResearchMode } from "../researchPolicy";
 import { reserveDemoBudget } from "./demoBudget";
 import pulseFixture from "./__fixtures__/orchestrator-pulse.json";
-import baselineFixture from "./__fixtures__/orchestrator-baseline.json";
 
 type ResearchOptions = RunFlashpointOrchestratorOptions & {
-  action: "pulse" | "finish_publish" | "baseline";
+  action: "pulse" | "finish_publish";
+  /** Flashpoint-facing tool_survey brief for scoped pulse runs (not the Claude system prompt). */
+  toolBrief?: string;
   flashpointTarget?: {
     surveyId: string;
     conversationId?: string;
-    zipCode?: string;
   };
 };
 
@@ -25,8 +26,7 @@ export type ResearchRunner = (
 async function mockResearchRunner(
   opts: ResearchOptions,
 ): Promise<RunFlashpointOrchestratorResult> {
-  const fixture = opts.action === "baseline" ? baselineFixture : pulseFixture;
-  return { ...fixture, spentUsdc: 0, budgetUsdc: opts.maxBudgetUsdc };
+  return { ...pulseFixture, spentUsdc: 0, budgetUsdc: opts.maxBudgetUsdc };
 }
 
 function scopeResearchTools(options: ResearchOptions): NonNullable<RunFlashpointOrchestratorOptions["scopedTools"]> {
@@ -35,35 +35,19 @@ function scopeResearchTools(options: ResearchOptions): NonNullable<RunFlashpoint
     case "pulse":
       return {
         names: ["tool_survey"],
-        inputFor: () => ({ brief: `${options.systemPrompt}\n\n${options.userGoal}` }),
+        inputFor: () => ({
+          brief: options.toolBrief?.trim() || options.userGoal,
+        }),
       };
     case "finish_publish":
       if (!target?.conversationId) throw new Error("A saved publish conversation is required.");
       return {
         names: ["tool_survey"],
         inputFor: () => ({
-          brief: "confirm",
+          brief: FLASHPOINT_PUBLISH_CONFIRM_BRIEF,
           survey_id: target.surveyId,
           conversation_id: target.conversationId,
         }),
-      };
-    case "baseline":
-      if (!target?.zipCode) throw new Error("A live survey and ZIP code are required.");
-      return {
-        names: ["demographics", "panel"],
-        inputFor: (name, completed) => {
-          if (name === "demographics") return { location: target.zipCode };
-          const demographics = completed.find((result) => result.name === "demographics");
-          if (!demographics) return null;
-          return {
-            action: "create_and_run",
-            name: "ShelfPulse neighborhood baseline",
-            num_respondents: 30,
-            survey_id: target.surveyId,
-            research_objective: "Compare local synthetic demand patterns with a counter survey.",
-            context: demographics.content.slice(0, 12_000),
-          };
-        },
       };
   }
 }

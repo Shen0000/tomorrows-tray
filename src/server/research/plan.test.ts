@@ -13,7 +13,7 @@ describe("local research planning", () => {
         { itemName: "Croissant", status: "LEFTOVER", quantity: 3, timeNoted: now },
       ],
       qr: null,
-      synthetic: null,
+      email: null,
       documents: [],
     });
     expect(plan.focus).toBe("timing");

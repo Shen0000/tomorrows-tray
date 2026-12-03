@@ -8,22 +8,25 @@ datasource db {
 }
 
 model Shop {
-  id                String              @id @default(cuid())
-  ownerUserId       String?             @unique
-  name              String
-  zipCode           String
-  category          String?
-  timezone          String              @default("America/New_York")
-  menuItems         String
-  activeSurveyId    String?
-  syntheticPanelId  String?
-  syntheticSurveyId String?
-  createdAt         DateTime            @default(now())
-  wasteLogs         WasteLog[]
-  campaigns         Campaign[]
-  documents         BusinessDocument[]
-  snapshots         AnalyticsSnapshot[]
-  researchJobs      ResearchJob[]
+  id                     String              @id @default(cuid())
+  ownerUserId            String?             @unique
+  name                   String
+  zipCode                String
+  category               String?
+  timezone               String              @default("America/New_York")
+  menuItems              String
+  activeSurveyId         String?
+  syntheticPanelId       String?
+  syntheticSurveyId      String?
+  mailingEmails          String?
+  actionItemsJson        String?
+  actionItemsGeneratedAt DateTime?
+  createdAt              DateTime            @default(now())
+  wasteLogs              WasteLog[]
+  campaigns              Campaign[]
+  documents              BusinessDocument[]
+  snapshots              AnalyticsSnapshot[]
+  researchJobs           ResearchJob[]
 }
 
 model WasteLog {
@@ -47,6 +50,8 @@ model Campaign {
   maxRedemptions  Int
   conversationId  String?
   claimKey        String?      @unique
+  emailListId     String?
+  emailPanelId    String?
   status          String
   createdAt       DateTime     @default(now())
   redemptions     Redemption[]

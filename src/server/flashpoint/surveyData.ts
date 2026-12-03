@@ -36,10 +36,14 @@ export async function isPublishedSurvey(surveyId: string) {
 
 export async function fetchPanelAnalytics(surveyId: string, panelId: string) {
   if (process.env.MOCK_FLASHPOINT === "1") {
-    if (surveyId !== MOCK_SURVEY_ID || ![OPEN_PANEL, MOCK_PANEL_ID].includes(panelId)) {
+    const mockEmailPanel = panelId.startsWith("el_") || panelId.startsWith("email_");
+    if (
+      surveyId !== MOCK_SURVEY_ID ||
+      (![OPEN_PANEL, MOCK_PANEL_ID].includes(panelId) && !mockEmailPanel)
+    ) {
       throw new Error("No matching mock analytics");
     }
-    const counts = panelId === OPEN_PANEL ? [3, 1, 0] : [18, 8, 4];
+    const counts = panelId === OPEN_PANEL ? [3, 1, 0] : [2, 1, 0];
     const total = counts.reduce((a, b) => a + b, 0);
     return {
       total_responses: total,
@@ -69,25 +73,55 @@ export async function fetchPanelAnalytics(surveyId: string, panelId: string) {
   return { total_responses: complete, frequencies: frequencies.json };
 }
 
-export function isCompletedPublicResponse(
+function isEligibleCompleteResponse(
   payload: unknown,
   surveyId: string,
   responseId: string,
+  allowedPanelIds: ReadonlySet<string | null>,
 ): boolean {
   if (!payload || typeof payload !== "object") return false;
   const response = payload as Record<string, unknown>;
+  if (!("panel_id" in response)) return false;
+  const panelId = response.panel_id as string | null;
   return (response.id ?? response.response_id) === responseId &&
     response.survey_id === surveyId &&
     response.status === "COMPLETE" &&
-    response.panel_id === null &&
-    response.source_panel_id == null &&
+    allowedPanelIds.has(panelId) &&
     response.panel_provider == null &&
     String(response.source).toLowerCase() !== "synthetic" &&
     response.is_preview === false &&
     response.excluded === false;
 }
 
-export async function verifyPublicResponse(surveyId: string, responseId: string) {
+/** Public-link completes only (`panel_id` null). */
+export function isCompletedPublicResponse(
+  payload: unknown,
+  surveyId: string,
+  responseId: string,
+): boolean {
+  return isEligibleCompleteResponse(payload, surveyId, responseId, new Set([null]));
+}
+
+/** Public-link or an allowed first-party email-list panel. */
+export function isCompletedEligibleResponse(
+  payload: unknown,
+  surveyId: string,
+  responseId: string,
+  emailPanelIds: readonly string[] = [],
+): boolean {
+  return isEligibleCompleteResponse(
+    payload,
+    surveyId,
+    responseId,
+    new Set<string | null>([null, ...emailPanelIds]),
+  );
+}
+
+export async function verifyPublicResponse(
+  surveyId: string,
+  responseId: string,
+  emailPanelIds: readonly string[] = [],
+) {
   if (process.env.MOCK_FLASHPOINT === "1") {
     return surveyId === MOCK_SURVEY_ID && responseId === MOCK_RESPONSE_ID;
   }
@@ -99,5 +133,5 @@ export async function verifyPublicResponse(surveyId: string, responseId: string)
   requireRestAccess(result);
   if (result.status === 404) return false;
   if (!result.ok) throw new Error(`Flashpoint response verification unavailable (${result.status})`);
-  return isCompletedPublicResponse(result.json, surveyId, responseId);
+  return isCompletedEligibleResponse(result.json, surveyId, responseId, emailPanelIds);
 }

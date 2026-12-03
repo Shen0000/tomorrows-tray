@@ -84,7 +84,7 @@ function ResearchDetails({
           <p className="text-ink-muted">
             {plan.sources.wasteEvents} waste logs in the past {plan.sources.periodDays} days
             {" · "}QR: {plan.sources.qrResponses ?? "no saved count"}
-            {" · "}Synthetic: {plan.sources.syntheticCompletes ?? "no saved count"}
+            {" · "}Email: {plan.sources.emailCompletes ?? "no saved count"}
             {" · "}{plan.sources.sopExcerpts} relevant excerpts
           </p>
           {job.status === "AWAITING_APPROVAL" ? (

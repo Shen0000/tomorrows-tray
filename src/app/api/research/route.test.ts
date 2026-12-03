@@ -107,13 +107,13 @@ describe("Phase 2 open research", () => {
       surveyId: "existing_research_survey",
       publicLinkUrl: "https://flashpoint.ai/s/existing",
     });
-    await prisma.shop.update({
-      where: { id: shop.id },
-      data: { syntheticSurveyId: campaign.surveyId, syntheticPanelId: "existing_panel" },
+    await prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { emailListId: "el_existing_panel", emailPanelId: "el_existing_panel" },
     });
     for (const [sourceType, panelId, sample] of [
       ["QR_REAL", "open", 5],
-      ["SYNTHETIC", "existing_panel", 25],
+      ["EMAIL_LIST", "el_existing_panel", 25],
     ] as const) {
       await upsertAnalyticsSnapshot({
         shopId: shop.id,
@@ -149,7 +149,7 @@ describe("Phase 2 open research", () => {
     const job = await plan("What should we do when we sell out of Croissant?");
     expect(job).toMatchObject({
       status: "AWAITING_APPROVAL", maxBudgetUsdc: 0, spentUsdc: 0, approvedAt: null, result: null,
-      plan: { focus: "availability", items: ["Croissant"], sources: { wasteEvents: 1, qrResponses: 5, syntheticCompletes: 25, sopExcerpts: 1 } },
+      plan: { focus: "availability", items: ["Croissant"], sources: { wasteEvents: 1, qrResponses: 5, emailCompletes: 25, sopExcerpts: 1 } },
     });
     expect(job.plan).not.toHaveProperty("evidence");
 
@@ -164,7 +164,7 @@ describe("Phase 2 open research", () => {
     expect(done.result.findings).toEqual(expect.arrayContaining([
       { source: "Waste logs", text: expect.stringContaining("Croissant: 1 sellout log") },
       { source: "Customer QR", text: expect.stringContaining("3 of 5") },
-      { source: "Synthetic baseline", text: expect.stringContaining("3 of 25") },
+      { source: "Email list", text: expect.stringContaining("3 of 25") },
       { source: "Shop document · Counter SOP", text: "Croissant backups go out at 2 pm." },
     ]));
     expect(JSON.stringify(done.result)).not.toMatch(/secret-value|Matcha Latte/);
@@ -219,17 +219,12 @@ describe("Phase 2 open research", () => {
     expect((await run(broken.id)).status).toBe(409);
   });
 
-  it("honors the paid-research opt-out while keeping prep notes free", async () => {
+  it("honors the paid-research opt-out for pulse surveys", async () => {
     await saveOwnedShop("research_no_charges", profile);
     signIn("research_no_charges");
-    for (const action of ["pulse_survey", "neighborhood_baseline"]) {
-      const blocked = await copilot(request({ action }, "/api/copilot"));
-      expect(blocked.status).toBe(403);
-      expect(await blocked.json()).toMatchObject({ code: "PAID_RESEARCH_DISABLED", spentUsdc: 0 });
-    }
-    const prep = await copilot(request({ action: "prep_notes" }, "/api/copilot"));
-    expect(prep.status).toBe(200);
-    expect(await prep.json()).toMatchObject({ ok: true, spentUsdc: 0 });
+    const blocked = await copilot(request({ action: "pulse_survey" }, "/api/copilot"));
+    expect(blocked.status).toBe(403);
+    expect(await blocked.json()).toMatchObject({ code: "PAID_RESEARCH_DISABLED", spentUsdc: 0 });
     expect(await prisma.demoBudget.count()).toBe(0);
   });
   it("quotes Flashpoint without calling it, then publishes once and syncs only public-link results", async () => {
@@ -309,11 +304,14 @@ describe("Phase 2 open research", () => {
       },
     });
     expect(callTool).toHaveBeenCalledTimes(2);
-    expect(callTool.mock.calls[0][1]?.brief).toMatch(/SurveyCheck/);
+    expect(callTool.mock.calls[0][1]?.brief).toMatch(/surveycheck/i);
+    expect(callTool.mock.calls[0][1]?.brief).toMatch(/run_qa_round/i);
     expect(callTool.mock.calls[0][1]?.brief).not.toMatch(/internal-example/);
-    expect(callTool.mock.calls[1]).toEqual(["tool_survey", {
-      brief: "confirm", survey_id: payload.survey_id, conversation_id: payload.conversation_id,
-    }]);
+    expect(callTool.mock.calls[1]).toEqual(["tool_survey", expect.objectContaining({
+      brief: expect.stringContaining("publish_survey"),
+      survey_id: payload.survey_id,
+      conversation_id: payload.conversation_id,
+    })]);
     expect((await (await run(job.id)).json()).job).toEqual(live);
     expect(callTool).toHaveBeenCalledTimes(2);
     expect((await prisma.campaign.findUniqueOrThrow({ where: { id: existing.id } })).status).toBe("LIVE");
@@ -390,10 +388,20 @@ describe("Phase 2 open research", () => {
     const live = (await (await run(job.id)).json()).job;
     expect(live).toMatchObject({
       status: "DONE", spentUsdc: 1,
-      flashpoint: { surveyUrl: `https://flashpoint.ai/s/${surveyId}`, canWalletSync: true, message: expect.stringContaining("denied wallet access") },
+      flashpoint: {
+        surveyUrl: `https://flashpoint.ai/s/${surveyId}`,
+        canWalletSync: true,
+        message: expect.stringContaining("denied wallet access"),
+      },
     });
     expect(rest.mock.calls.every(([path]) => path.includes("/analytics"))).toBe(true);
     expect(calls).toHaveBeenCalledTimes(2);
+    expect(calls.mock.calls[1][1]).toMatchObject({
+      brief: expect.stringContaining("publish_survey"),
+      survey_id: surveyId,
+      conversation_id: "wallet_rest_convo",
+    });
+    expect(calls.mock.calls[1][1].brief).toMatch(/publish_readiness/i);
 
     const params = { params: Promise.resolve({ id: job.id }) };
     expect((await sync(request({}), params)).status).toBe(409);
@@ -440,9 +448,12 @@ describe("Phase 2 open research", () => {
       status: "DONE", spentUsdc: 1,
       flashpoint: { surveyUrl: "https://flashpoint.ai/s/existing_wallet_draft", canResume: false },
     });
-    expect(calls.mock.calls).toEqual([["tool_survey", {
-      brief: "confirm", survey_id: "existing_wallet_draft", conversation_id: "saved_wallet_conversation",
-    }]]);
+    expect(calls.mock.calls).toHaveLength(1);
+    expect(calls.mock.calls[0]).toEqual(["tool_survey", expect.objectContaining({
+      brief: expect.stringContaining("publish_survey"),
+      survey_id: "existing_wallet_draft",
+      conversation_id: "saved_wallet_conversation",
+    })]);
     expect((await retry()).status).toBe(409);
   });
 

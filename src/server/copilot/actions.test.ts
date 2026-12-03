@@ -1,4 +1,5 @@
-import { beforeEach, afterEach, describe, expect, it } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { FlashpointMCPClient } from "@/lib/flashpointClient";
 import { prisma } from "../db";
 import { getDemoShop } from "../shops";
 import {
@@ -6,7 +7,6 @@ import {
   setResearchRunner,
 } from "../flashpoint/runResearch";
 import pulseFixture from "../flashpoint/__fixtures__/orchestrator-pulse.json";
-import baselineFixture from "../flashpoint/__fixtures__/orchestrator-baseline.json";
 import { runCopilotAction, type CopilotAction } from "./actions";
 
 async function runDemoAction(action: CopilotAction) {
@@ -15,15 +15,7 @@ async function runDemoAction(action: CopilotAction) {
 
 describe("copilot actions with mocked orchestrator", () => {
   beforeEach(() => {
-    setResearchRunner(async (opts) => {
-      if (opts.maxBudgetUsdc <= 0.01) {
-        throw new Error("budget_exceeded");
-      }
-      if (opts.action === "baseline") {
-        return baselineFixture;
-      }
-      return pulseFixture;
-    });
+    setResearchRunner(async () => pulseFixture);
   });
 
   afterEach(() => {
@@ -44,44 +36,6 @@ describe("copilot actions with mocked orchestrator", () => {
     });
     expect(campaign?.status).toBe("LIVE");
     expect(campaign?.publicLinkUrl).toContain("surv_pulse_demo_001");
-  });
-
-  it("neighborhood_baseline updates syntheticPanelId + snapshot", async () => {
-    await runDemoAction("pulse_survey");
-    const result = await runDemoAction("neighborhood_baseline");
-    expect(result.ok).toBe(true);
-    expect(result.panelId).toBe("panel_synth_demo_001");
-
-    const shop = await getDemoShop();
-    expect(shop.syntheticPanelId).toBe("panel_synth_demo_001");
-
-    const snap = await prisma.analyticsSnapshot.findFirst({
-      where: {
-        surveyId: shop.activeSurveyId ?? "surv_pulse_demo_001",
-        sourceType: "SYNTHETIC",
-      },
-    });
-    expect(snap).toBeTruthy();
-  });
-
-  it("prep_notes does not call Flashpoint research runner", async () => {
-    let called = false;
-    setResearchRunner(async () => {
-      called = true;
-      return pulseFixture;
-    });
-    const prevKey = process.env.ANTHROPIC_API_KEY;
-    delete process.env.ANTHROPIC_API_KEY;
-
-    try {
-      const result = await runDemoAction("prep_notes");
-      expect(result.ok).toBe(true);
-      expect(called).toBe(false);
-      expect(result.spentUsdc).toBe(0);
-      expect(result.message.length).toBeGreaterThan(10);
-    } finally {
-      if (prevKey !== undefined) process.env.ANTHROPIC_API_KEY = prevKey;
-    }
   });
 
   it("surfaces budget exceeded", async () => {
@@ -112,13 +66,13 @@ describe("copilot actions with mocked orchestrator", () => {
     expect(draft?.status).toBe("DRAFT");
 
     setResearchRunner(async (opts) => {
-      expect(opts.maxBudgetUsdc).toBe(1);
+      expect(opts.maxBudgetUsdc).toBe(1.5);
       expect(opts.userGoal).toContain("conv_draft_001");
       return {
         output:
           "Published LIVE. survey_id: surv_draft_001 conversation_id: conv_draft_001 Public link: https://app.flashpoint.ai/s/surv_draft_001",
         spentUsdc: 0.5,
-        budgetUsdc: 1,
+        budgetUsdc: 1.5,
         stepsUsed: 2,
       };
     });
@@ -129,5 +83,116 @@ describe("copilot actions with mocked orchestrator", () => {
       where: { surveyId: "surv_draft_001" },
     });
     expect(live?.status).toBe("LIVE");
+  });
+
+  it("merges Claude final text when tool_survey output lacks the public URL", async () => {
+    setResearchRunner(async () => ({
+      output:
+        "The survey is now live.\nPublic link: https://app.flashpoint.ai/s/surv_merge_001\nconversation_id: conv_merge_001",
+      spentUsdc: 1,
+      budgetUsdc: 2,
+      stepsUsed: 3,
+      toolOutputs: [
+        {
+          name: "tool_survey",
+          content: 'survey_id: "surv_merge_001" status: awaiting_publish_confirmation',
+          conversationId: "conv_merge_001",
+        },
+      ],
+    }));
+
+    const result = await runDemoAction("pulse_survey");
+    expect(result.ok).toBe(true);
+    expect(result.surveyId).toBe("surv_merge_001");
+    expect(result.publicLinkUrl).toContain("surv_merge_001");
+  });
+
+  it("passes a Flashpoint tool brief without ShelfPulse system instructions", async () => {
+    let toolBrief: string | undefined;
+    let systemPrompt: string | undefined;
+    setResearchRunner(async (opts) => {
+      toolBrief = opts.toolBrief;
+      systemPrompt = opts.systemPrompt;
+      return pulseFixture;
+    });
+
+    await runDemoAction("pulse_survey");
+    expect(systemPrompt).toContain("You are ShelfPulse");
+    expect(toolBrief).toBeTruthy();
+    expect(toolBrief).not.toContain("You are ShelfPulse");
+    expect(toolBrief).toContain("complete redirect exactly to:");
+  });
+
+  it("keeps DRAFT when REST is denied and Claude does not confirm LIVE", async () => {
+    vi.spyOn(FlashpointMCPClient.prototype, "restGet").mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: { error: "forbidden" },
+      text: "forbidden",
+    });
+
+    setResearchRunner(async () => ({
+      output:
+        "Survey ready but not confirmed LIVE. survey_id: surv_rest_denied_001 conversation_id: conv_rest_001 Public link: https://app.flashpoint.ai/s/surv_rest_denied_001",
+      spentUsdc: 1,
+      budgetUsdc: 2.5,
+      stepsUsed: 3,
+      toolOutputs: [
+        {
+          name: "tool_survey",
+          content:
+            'Created survey_id: "surv_rest_denied_001". Public link: https://app.flashpoint.ai/s/surv_rest_denied_001',
+          conversationId: "conv_rest_001",
+        },
+      ],
+    }));
+
+    try {
+      const result = await runDemoAction("pulse_survey");
+      expect(result.ok).toBe(false);
+      expect(result.code).toBe("NEEDS_PUBLISH_CONFIRM");
+      const draft = await prisma.campaign.findFirst({
+        where: { surveyId: "surv_rest_denied_001" },
+      });
+      expect(draft?.status).toBe("DRAFT");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("accepts LIVE from Claude evidence when surveys REST denies the wallet", async () => {
+    vi.spyOn(FlashpointMCPClient.prototype, "restGet").mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: { error: "unauthorized" },
+      text: "unauthorized",
+    });
+
+    // Clear DRAFTs so this creates a fresh pulse instead of resuming a prior incomplete one.
+    const shop = await getDemoShop();
+    await prisma.campaign.deleteMany({ where: { shopId: shop.id, status: "DRAFT" } });
+
+    setResearchRunner(async () => ({
+      output:
+        "The survey is now live.\nsurvey_id: surv_rest_live_001\nconversation_id: conv_rest_live\nPublic link: https://app.flashpoint.ai/s/surv_rest_live_001",
+      spentUsdc: 1.5,
+      budgetUsdc: 2.5,
+      stepsUsed: 4,
+      toolOutputs: [
+        {
+          name: "tool_survey",
+          content: '{"status":"active","survey_id":"surv_rest_live_001"}',
+          conversationId: "conv_rest_live",
+        },
+      ],
+    }));
+
+    try {
+      const result = await runDemoAction("pulse_survey");
+      expect(result.ok).toBe(true);
+      expect(result.surveyId).toBe("surv_rest_live_001");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

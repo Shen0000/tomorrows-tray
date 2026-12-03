@@ -12,10 +12,9 @@ export async function buildPrivateContext(shop: ShopProfile, waste: WasteLogSumm
     getActiveCampaign(shop.id),
   ]);
   const surveyId = active?.surveyId;
+  const emailPanelId = active?.emailPanelId ?? active?.emailListId ?? null;
   const snapshots = surveyId
-    ? await getLatestSnapshotPair(
-        shop.id, surveyId, shop.syntheticSurveyId === surveyId ? shop.syntheticPanelId : null,
-      )
+    ? await getLatestSnapshotPair(shop.id, surveyId, emailPanelId)
     : null;
 
   return {
@@ -28,8 +27,8 @@ export async function buildPrivateContext(shop: ShopProfile, waste: WasteLogSumm
     },
     recentWaste: waste.slice(0, 30).map(({ itemName, status, quantity, timeNoted }) => ({ itemName, status, quantity, timeNoted })),
     qr: snapshots?.qr ? JSON.stringify(parseFrequencies(snapshots.qr.rawJson)).slice(0, 1_600) : null,
-    synthetic: snapshots?.synthetic
-      ? JSON.stringify(parseFrequencies(snapshots.synthetic.rawJson)).slice(0, 1_600)
+    email: snapshots?.email
+      ? JSON.stringify(parseFrequencies(snapshots.email.rawJson)).slice(0, 1_600)
       : null,
     documents: documents.map(({ kind, excerpt }) => ({ kind, excerpt })),
   };

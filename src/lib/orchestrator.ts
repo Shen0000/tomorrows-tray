@@ -13,6 +13,11 @@ import {
   FlashpointMCPClient,
   type AnthropicTool,
 } from "./flashpointClient";
+import { unwrapFlashpointAgentText } from "./flashpointAgentText";
+import {
+  FLASHPOINT_GENERIC_CONFIRM_BRIEF,
+  FLASHPOINT_PUBLISH_CONFIRM_BRIEF,
+} from "./flashpointConfirm";
 import { log } from "./log";
 
 export const ORCHESTRATOR_MODEL = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
@@ -22,7 +27,9 @@ const FLASHPOINT_POLICY_APPENDIX = `
 - You have Flashpoint tools loaded dynamically from the MCP server. Prefer direct tools over \`chat\`.
 - ALL survey work goes through \`tool_survey\` (never \`chat\`). The surveys agent chains internal tools itself — one brief can design + SurveyCheck + publish. Do NOT split that into multiple paid \`tool_survey\` calls.
 - Say "just build it / skip the plan" so the agent does not open a plan-approval card (that wastes a confirm round).
-- Destructive actions (publish, delete, email, paid sample) are gated: Flashpoint asks for confirmation, then a follow-up on the SAME \`conversation_id\` with brief \`"confirm"\` executes it. This orchestrator auto-sends those confirms when a gate is detected — do not redesign after a confirm card.
+- Destructive actions (publish, delete, email, paid sample) are gated: Flashpoint asks for confirmation, then ONE follow-up on the SAME \`conversation_id\` + \`survey_id\` executes it. That confirm must acknowledge publish_readiness warnings and call publish_survey; this orchestrator auto-sends it — do not redesign after a confirm card.
+- Turn 1 briefs must run surveycheck + run_qa_round and list publish_readiness warnings. Stay on MCP tool_survey only (Wallet JWT is not a Surveys REST Auth0 token).
+- Every \`tool_survey\` turn is x402-paywalled — including the confirmation turn. Never open a new conversation to resolve a pending approval.
 - When a prior tool result includes \`conversation_id\`, pass it on follow-up threaded tools.
 - If a tool returns a budget_exceeded or payment error, summarize what was completed and stop requesting more paid tools.
 `.trim();
@@ -36,22 +43,45 @@ const CONFIRMABLE_TOOLS = new Set([
 
 /** Detect Flashpoint confirm / approval gates in tool output. */
 export function needsFlashpointConfirm(content: string): boolean {
-  if (!content) return false;
+  const text = unwrapFlashpointAgentText(content);
+  if (!text) return false;
   // Already done — do not confirm again.
   if (
     /\b(published|is now (live|active)|status["']?\s*:\s*["']?active|publish(ed)? successfully)\b/i.test(
-      content,
+      text,
     ) &&
-    !/\b(please confirm|awaiting (your )?confirm|confirmation (needed|required)|approval_needed|confirm to (proceed|publish))\b/i.test(
-      content,
+    !/\b(please confirm|awaiting (your )?confirm|confirmation (needed|required)|approval_needed|confirm to (proceed|publish)|awaiting_publish_confirmation)\b/i.test(
+      text,
     )
   ) {
     return false;
   }
-  return (
+  if (
     /\b(approval_needed|please confirm|confirm to (proceed|publish|continue)|awaiting (your )?confirm|reply (with )?["']?confirm|type ["']?confirm|confirmation (needed|required|gated)|ready to publish.*confirm)\b/i.test(
-      content,
-    ) || /\bconfirm\b/i.test(content) && /\b(publish|destructive|proceed)\b/i.test(content)
+      text,
+    ) || (/\bconfirm\b/i.test(text) && /\b(publish|destructive|proceed)\b/i.test(text))
+  ) {
+    return true;
+  }
+  // Nested MCP replies often omit "please confirm" but leave draft / awaiting publish.
+  return (
+    /["'](?:survey_status|publication_status|status)["']\s*:\s*["'](?:draft|awaiting_publish_confirmation)["']/i.test(
+      text,
+    ) ||
+    /\bawaiting_publish_confirmation\b/i.test(text) ||
+    (/\bstill (?:a )?draft\b/i.test(text) && /\b(?:publish|survey_id|public)\b/i.test(text))
+  );
+}
+
+/** Email / invitation send gates must never be auto-confirmed unless the caller opts in. */
+export function looksLikeEmailSendGate(content: string): boolean {
+  const text = unwrapFlashpointAgentText(content);
+  if (!text) return false;
+  return (
+    /\b(?:send_email_list|send_survey_to_panel|resend_email_list|email_weekly_cap)\b/i.test(text) ||
+    (/\b(?:send(?:ing)?|email(?:ing)?|invite|invitation)\b/i.test(text) &&
+      /\b(?:email(?:\s+list)?|recipients?|mailing|inbox|invitation|invite)\b/i.test(text) &&
+      /\b(?:confirm|approval|approve|proceed)\b/i.test(text))
   );
 }
 
@@ -76,6 +106,7 @@ async function drainConfirmGates(opts: {
   onStepLog?: RunFlashpointOrchestratorOptions["onStepLog"];
   step: number;
   maxConfirms?: number;
+  allowEmailSendConfirm?: boolean;
 }): Promise<{ content: string; conversationId: string | null; chargedUsdc: number }> {
   if (!CONFIRMABLE_TOOLS.has(opts.toolName) || !opts.conversationId) {
     return { content: opts.content, conversationId: opts.conversationId, chargedUsdc: 0 };
@@ -86,13 +117,23 @@ async function drainConfirmGates(opts: {
   let conversationId: string | null = opts.conversationId;
   let chargedUsdc = 0;
   let surveyId = opts.surveyId ?? extractSurveyIdFromText(content);
-  const maxConfirms = opts.maxConfirms ?? 2;
+  // One paid confirm turn after build — avoid a third $0.50 retry when Turn 2 should finish publish.
+  const maxConfirms = opts.maxConfirms ?? 1;
 
   for (let i = 0; i < maxConfirms; i++) {
     if (!needsFlashpointConfirm(latest)) {
       log.info("orch", "auto-confirm: no gate detected", {
         tool: opts.toolName,
         attempt: i,
+      });
+      break;
+    }
+
+    if (!opts.allowEmailSendConfirm && looksLikeEmailSendGate(latest)) {
+      log.info("orch", "auto-confirm: skipping email/send gate (owner approval required)", {
+        tool: opts.toolName,
+        attempt: i,
+        preview: log.preview(latest, 240),
       });
       break;
     }
@@ -106,8 +147,11 @@ async function drainConfirmGates(opts: {
       latestPreview: log.preview(latest, 240),
     });
 
+    // Docs: omit conversation_id on create only; confirm turns must reuse it + survey_id.
+    // A missing conversation_id would mint a new session and never resolve the gate.
+    const emailGate = looksLikeEmailSendGate(latest);
     const confirmInput: Record<string, unknown> = {
-      brief: "confirm",
+      brief: emailGate ? FLASHPOINT_GENERIC_CONFIRM_BRIEF : FLASHPOINT_PUBLISH_CONFIRM_BRIEF,
       conversation_id: conversationId,
     };
     if (surveyId) confirmInput.survey_id = surveyId;
@@ -115,9 +159,9 @@ async function drainConfirmGates(opts: {
     // panel recruit uses `request` in some shapes; brief is correct for tool_survey.
     if (opts.toolName === "panel") {
       confirmInput.action = "recruit";
-      confirmInput.request = "confirm";
+      confirmInput.request = FLASHPOINT_GENERIC_CONFIRM_BRIEF;
+      confirmInput.brief = FLASHPOINT_GENERIC_CONFIRM_BRIEF;
     }
-
     const confirmResult = await opts.fpClient.callTool(opts.toolName, confirmInput);
     chargedUsdc += confirmResult.chargedUsdc;
     if (confirmResult.conversationId) {
@@ -215,6 +259,8 @@ export type RunFlashpointOrchestratorOptions = {
   walletPrivateKey?: `0x${string}`;
   onStepLog?: (step: OrchestratorStepLog) => void;
   scopedTools?: ScopedTools;
+  /** When true, auto-confirm may proceed through email/invitation send gates. Default false. */
+  allowEmailSendConfirm?: boolean;
 };
 
 export type RunFlashpointOrchestratorResult = {
@@ -437,6 +483,7 @@ export async function runFlashpointOrchestrator(
               extractSurveyIdFromText(result.content),
             onStepLog,
             step: stepsUsed,
+            allowEmailSendConfirm: opts.allowEmailSendConfirm,
           });
 
       if (!result.isError && opts.scopedTools) {

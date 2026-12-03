@@ -2,14 +2,19 @@ import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { log } from "@/lib/log";
-import { createWasteLog, listWasteLogsToday } from "@/server/waste";
+import { createWasteLog, listWasteLogsInRange } from "@/server/waste";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    log.info("api", "GET /api/waste");
     const shop = await requireOwnedShop();
-    const logs = await listWasteLogsToday(shop.id);
-    return NextResponse.json({ logs });
+    const rawDays = new URL(request.url).searchParams.get("days");
+    const days = rawDays ? Number(rawDays) : 1;
+    if (!Number.isInteger(days) || days < 1 || days > 90) {
+      return NextResponse.json({ error: "days must be an integer from 1 to 90." }, { status: 400 });
+    }
+    log.info("api", "GET /api/waste", { days });
+    const logs = await listWasteLogsInRange(shop.id, { days });
+    return NextResponse.json({ logs, days });
   } catch (err) {
     const access = ownerAccessResponse(err);
     if (access) return access;

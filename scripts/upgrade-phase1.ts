@@ -9,9 +9,14 @@ const columns = {
     category: 'ALTER TABLE "Shop" ADD COLUMN "category" TEXT',
     timezone: 'ALTER TABLE "Shop" ADD COLUMN "timezone" TEXT NOT NULL DEFAULT \'America/New_York\'',
     syntheticSurveyId: 'ALTER TABLE "Shop" ADD COLUMN "syntheticSurveyId" TEXT',
+    mailingEmails: 'ALTER TABLE "Shop" ADD COLUMN "mailingEmails" TEXT',
+    actionItemsJson: 'ALTER TABLE "Shop" ADD COLUMN "actionItemsJson" TEXT',
+    actionItemsGeneratedAt: 'ALTER TABLE "Shop" ADD COLUMN "actionItemsGeneratedAt" DATETIME',
   },
   Campaign: {
     claimKey: 'ALTER TABLE "Campaign" ADD COLUMN "claimKey" TEXT',
+    emailListId: 'ALTER TABLE "Campaign" ADD COLUMN "emailListId" TEXT',
+    emailPanelId: 'ALTER TABLE "Campaign" ADD COLUMN "emailPanelId" TEXT',
   },
   Redemption: {
     verifiedAt: 'ALTER TABLE "Redemption" ADD COLUMN "verifiedAt" DATETIME',

@@ -4,11 +4,14 @@ const surveyUrl = "https://app.flashpoint.ai/s/surv_pulse_demo_001";
 
 test("logs waste, publishes a QR survey and issues a single-use phone promo", async ({ page, browser, baseURL }) => {
   await page.goto("/dashboard");
+  await page.getByTestId("tab-ops").click();
+  await page.getByTestId("quick-log-status-LEFTOVER").click();
   await page.getByTestId("quick-log-qty").fill("3");
   await page.getByTestId("quick-log-submit").click();
-  await expect(page.getByTestId("quick-log-ok")).toContainText("Logged 3× Croissant");
+  await expect(page.getByTestId("quick-log-ok")).toContainText("Logged 3× Croissant leftover");
   await expect(page.getByTestId("metric-Waste today")).toContainText("1");
 
+  await page.getByTestId("tab-research").click();
   await page.getByTestId("copilot-pulse_survey").click();
   const modal = page.getByTestId("qr-modal");
   const link = modal.getByRole("link", { name: "Open pulse survey" });
@@ -17,7 +20,6 @@ test("logs waste, publishes a QR survey and issues a single-use phone promo", as
 
   const phone = await browser.newContext({ ...devices["Pixel 7"], baseURL });
   try {
-    // Stub the external respondent page and its complete redirect.
     await phone.route(surveyUrl, (route) => route.fulfill({
       contentType: "text/html",
       body: `<form action="${baseURL}/claim"><input type="hidden" name="response_id" value="resp_mock_e2e_001"><button>Finish survey</button></form>`,
@@ -41,11 +43,16 @@ test("logs waste, publishes a QR survey and issues a single-use phone promo", as
     await page.getByRole("button", { name: "Redeem code" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "This code is unknown or already redeemed." })).toBeVisible();
 
-    await page.getByTestId("copilot-neighborhood_baseline").click();
-    await expect(page.getByTestId("metric-Synth completes")).toContainText("30");
+    await page.getByTestId("mailing-emails").fill("you+1@example.com\nyou+2@example.com");
+    await page.getByTestId("mailing-prepare").click();
+    await expect(page.getByTestId("mailing-ok")).toContainText("Ready to email");
+    await page.getByTestId("mailing-confirm").click();
+    await expect(page.getByTestId("mailing-ok")).toContainText("Demo send complete");
+
     await page.getByTestId("sync-analytics").click();
-    await expect(page.getByTestId("segment-chart")).toContainText("QR responses: 4 · Synthetic completes: 30");
-    await expect(page.getByTestId("question-chart-0")).toContainText("QR n=4 · Synthetic n=30");
+    await page.getByTestId("tab-insights").click();
+    await expect(page.getByTestId("segment-chart")).toContainText("QR responses:");
+    await expect(page.getByTestId("action-items-list")).toBeVisible();
 
     await respondent.reload();
     await expect(respondent.getByText("This code has already been redeemed.")).toBeVisible();

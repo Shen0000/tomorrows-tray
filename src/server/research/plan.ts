@@ -83,7 +83,8 @@ export const storedPlanSchema = z.object({
     periodDays: z.number().int(),
     wasteEvents: z.number().int(),
     qrResponses: z.number().int().nullable(),
-    syntheticCompletes: z.number().int().nullable(),
+    emailCompletes: z.number().int().nullable().optional(),
+    syntheticCompletes: z.number().int().nullable().optional(),
     sopExcerpts: z.number().int(),
     evidenceAsOf: z.string(),
   }),
@@ -93,7 +94,8 @@ export const storedPlanSchema = z.object({
     wasteLimitReached: z.boolean(),
     timezone: z.string(),
     qr: surveyEvidence.nullable(),
-    synthetic: surveyEvidence.nullable(),
+    email: surveyEvidence.nullable().optional(),
+    synthetic: surveyEvidence.nullable().optional(),
     notes: z.array(z.object({ title: z.string(), excerpt: z.string() })),
   }),
 });
@@ -171,7 +173,7 @@ export function planResearch(input: {
   now: Date;
   wasteRows: WasteRow[];
   qr: Snapshot;
-  synthetic: Snapshot;
+  email: Snapshot;
   documents: { kind: string; title: string; excerpt: string }[];
 }): StoredPlan {
   const focus = selectFocus(input.prompt);
@@ -187,7 +189,7 @@ export function planResearch(input: {
     .slice(0, 3);
   const waste = input.wasteRows.slice(0, MAX_WASTE_ROWS);
   const qr = gatherSurvey(input.qr, keywords);
-  const synthetic = gatherSurvey(input.synthetic, keywords);
+  const email = gatherSurvey(input.email, keywords);
   return {
     version: 1,
     focus,
@@ -197,13 +199,13 @@ export function planResearch(input: {
       periodDays: WASTE_LOOKBACK_DAYS,
       wasteEvents: waste.filter((row) => !items.length || items.includes(row.itemName)).length,
       qrResponses: qr?.sample ?? null,
-      syntheticCompletes: synthetic?.sample ?? null,
+      emailCompletes: email?.sample ?? null,
       sopExcerpts: notes.length,
       evidenceAsOf: input.now.toISOString(),
     },
     steps: [
       "Review the relevant waste logs, shop procedures, and saved survey results.",
-      "Summarize the observations and their limits, keeping QR and synthetic samples distinct.",
+      "Summarize the observations and their limits, keeping QR and email-list samples distinct.",
       "Draft questions the shop can ask customers to fill the evidence gaps.",
     ],
     evidence: {
@@ -211,14 +213,28 @@ export function planResearch(input: {
       wasteLimitReached: input.wasteRows.length > MAX_WASTE_ROWS,
       timezone: input.shop.timezone,
       qr,
-      synthetic,
+      email,
       notes,
     },
   };
 }
 
 export function publicPlan({ focus, objective, items, sources, steps }: StoredPlan): ResearchPlan {
-  return { focus, objective, items, sources, steps, draftQuestions: surveyDraft(focus, items) };
+  return {
+    focus,
+    objective,
+    items,
+    sources: {
+      periodDays: sources.periodDays,
+      wasteEvents: sources.wasteEvents,
+      qrResponses: sources.qrResponses,
+      emailCompletes: sources.emailCompletes ?? sources.syntheticCompletes ?? null,
+      sopExcerpts: sources.sopExcerpts,
+      evidenceAsOf: sources.evidenceAsOf,
+    },
+    steps,
+    draftQuestions: surveyDraft(focus, items),
+  };
 }
 
 function surveyDraft(focus: ResearchFocus, items: string[]) {
@@ -251,9 +267,10 @@ export function runLocalResearch(plan: StoredPlan): ResearchResult {
     });
   }
 
+  const emailSnapshot = evidence.email ?? evidence.synthetic ?? null;
   const surveySources = [
     { label: "Customer QR", snapshot: evidence.qr, note: "QR visitors volunteered these answers." },
-    { label: "Synthetic baseline", snapshot: evidence.synthetic, note: "This is simulated feedback." },
+    { label: "Email list", snapshot: emailSnapshot, note: "First-party email invitees answered these." },
   ];
   for (const { label, snapshot, note } of surveySources) {
     if (!snapshot) continue;
@@ -269,7 +286,7 @@ export function runLocalResearch(plan: StoredPlan): ResearchResult {
   }
 
   const hasObservations = evidence.waste.length > 0 ||
-    Boolean(evidence.qr?.topOption || evidence.synthetic?.topOption);
+    Boolean(evidence.qr?.topOption || emailSnapshot?.topOption);
   const nextSteps = [
     evidence.waste.length
       ? "Track sellout times and closing leftovers for the relevant items on comparable days."

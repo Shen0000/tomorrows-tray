@@ -2,7 +2,7 @@ import { usesDemoShop } from "@/lib/demoMode";
 import { prisma } from "./db";
 import { log } from "@/lib/log";
 
-export type SnapshotSourceType = "QR_REAL" | "SYNTHETIC";
+export type SnapshotSourceType = "QR_REAL" | "EMAIL_LIST";
 
 export type FrequencyBucket = {
   label: string;
@@ -58,21 +58,25 @@ export async function upsertAnalyticsSnapshot(opts: {
   });
 }
 
-export async function getLatestSnapshotPair(shopId: string, surveyId: string, syntheticPanelId: string | null) {
+export async function getLatestSnapshotPair(
+  shopId: string,
+  surveyId: string,
+  emailPanelId: string | null = null,
+) {
   const scope = usesDemoShop() ? { OR: [{ shopId }, { shopId: null }] } : { shopId };
-  const [qr, synthetic] = await Promise.all([
+  const [qr, email] = await Promise.all([
     prisma.analyticsSnapshot.findFirst({
       where: { ...scope, surveyId, sourceType: "QR_REAL", panelId: "open" },
       orderBy: { syncedAt: "desc" },
     }),
-    syntheticPanelId
+    emailPanelId
       ? prisma.analyticsSnapshot.findFirst({
-          where: { ...scope, surveyId, sourceType: "SYNTHETIC", panelId: syntheticPanelId },
+          where: { ...scope, surveyId, sourceType: "EMAIL_LIST", panelId: emailPanelId },
           orderBy: { syncedAt: "desc" },
         })
       : null,
   ]);
-  return { qr, synthetic };
+  return { qr, email, /** @deprecated alias */ synthetic: email };
 }
 
 /** Pull the first JSON object from free text / markdown fences. */
@@ -281,6 +285,21 @@ function questionFromUnknown(
     };
   }
 
+  // MCP wallet sync shape: { question, total, answers: [{ label, count }] }
+  if (Array.isArray(row.answers)) {
+    return {
+      ...metadata,
+      question:
+        (typeof row.question === "string" && row.question) ||
+        (typeof row.text === "string" && row.text) ||
+        undefined,
+      buckets: normalizeBuckets(row.answers),
+      totalResponses:
+        metadata.totalResponses ??
+        (typeof row.total === "number" && Number.isFinite(row.total) ? row.total : undefined),
+    };
+  }
+
   return null;
 }
 
@@ -307,7 +326,7 @@ function questionFromMapEntry(
 }
 
 function readTotalResponses(obj: Record<string, unknown>): number | undefined {
-  for (const key of ["n_responses", "total_responses", "totalResponses", "n"] as const) {
+  for (const key of ["n_responses", "total_responses", "totalResponses", "complete", "n"] as const) {
     const v = obj[key];
     if (typeof v === "number" && Number.isFinite(v)) return v;
   }

@@ -1,32 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { usesDemoShop } from "@/lib/demoMode";
-import Anthropic from "@anthropic-ai/sdk";
 import { log } from "@/lib/log";
 import { prisma } from "../db";
-import { getActiveCampaign, upsertLiveCampaign } from "../campaigns";
-import { refreshPanelSnapshot } from "../analyticsSync";
-import { isPublishedSurvey, OPEN_PANEL } from "../flashpoint/surveyData";
+import { upsertLiveCampaign } from "../campaigns";
+import {
+  FlashpointRestAccessError,
+  isPublishedSurvey,
+} from "../flashpoint/surveyData";
 import { legacyResearchMode } from "../researchPolicy";
 import type { ShopProfile } from "../shops";
 import { listWasteLogsToday } from "../waste";
 import { hasPublishedSurveyReply, parseOrchestratorArtifacts } from "../flashpoint/parse";
-import { ORCHESTRATOR_MODEL } from "@/lib/orchestrator";
-import { buildPrivateContext, choosePulseFocus } from "./privateContext";
+import { choosePulseFocus } from "./privateContext";
 import { runResearch } from "../flashpoint/runResearch";
 import {
-  baselineSystemPrompt,
-  baselineUserGoal,
   finishPublishSystemPrompt,
   finishPublishUserGoal,
-  prepNotesSystemPrompt,
   pulseSurveySystemPrompt,
+  pulseSurveyToolBrief,
   pulseSurveyUserGoal,
 } from "./prompts";
 
-export type CopilotAction =
-  | "pulse_survey"
-  | "neighborhood_baseline"
-  | "prep_notes";
+export type CopilotAction = "pulse_survey";
 
 export type CopilotActionResult = {
   action: CopilotAction;
@@ -42,36 +37,55 @@ export type CopilotActionResult = {
   code?: string;
 };
 
-/** Design + SurveyCheck + up to two publish confirms (~$0.50 each). */
-const PULSE_BUDGET = 2.0;
-/** Resume confirm(s) only on an existing conversation_id. */
-const PULSE_FINISH_BUDGET = 1.0;
-const BASELINE_BUDGET = 0.7;
+/** Design + SurveyCheck + up to three publish confirms (~$0.50 each). */
+const PULSE_BUDGET = 2.5;
+/** Resume confirms on an existing conversation_id (stacked Flashpoint gates). */
+const PULSE_FINISH_BUDGET = 1.5;
 
 function researchArtifacts(
   result: Awaited<ReturnType<typeof runResearch>>,
-  tool: "tool_survey" | "panel",
+  tool: "tool_survey",
 ) {
   const output = result.toolOutputs?.find(({ name }) => name === tool);
-  const artifacts = parseOrchestratorArtifacts(result.toolOutputs ? (output?.content ?? "") : result.output);
+  const combined = [output?.content, result.output].filter(Boolean).join("\n\n");
+  const artifacts = parseOrchestratorArtifacts(combined || result.output);
   return { ...artifacts, conversationId: output?.conversationId ?? artifacts.conversationId };
 }
 
 function publishLooksIncomplete(text: string): boolean {
-  return /not live|budget_exceeded|couldn't confirm|could not confirm|awaiting confirm|not published|treat it as not live|before the last confirmation/i.test(
-    text,
+  const normalized = text
+    .replace(/\*\*|__/g, "")
+    .replace(/`+/g, "")
+    .replace(/\s+/g, " ");
+  // Require "not" near live/published so "**LIVE**" alone is not treated as incomplete.
+  return /\bnot (?:confirmed )?live\b|\bnot (?:yet )?(?:published|active)\b|did not go through|budget_exceeded|couldn't confirm|could not confirm|awaiting confirm|awaiting_publish_confirmation|still (?:a )?draft|treat it as not live|before the last confirmation|publish confirmation did not/i.test(
+    normalized,
   );
 }
 
 async function publishComplete(surveyId: string, result: Awaited<ReturnType<typeof runResearch>>) {
-  if (!result.toolOutputs) return !publishLooksIncomplete(result.output);
-  const survey = result.toolOutputs.find(({ name }) => name === "tool_survey");
-  const latestReply = survey?.content.split(/--- auto-confirm \d+ ---/).at(-1);
-  if (latestReply && hasPublishedSurveyReply(latestReply)) return true;
+  const survey = result.toolOutputs?.find(({ name }) => name === "tool_survey");
+  const latestReply = survey?.content.split(/--- auto-confirm \d+ ---/).at(-1) ?? "";
+
+  // Prefer Claude's final summary — it sees the unwrapped confirm chain.
+  if (publishLooksIncomplete(result.output)) return false;
+  if (hasPublishedSurveyReply(result.output) || hasPublishedSurveyReply(latestReply)) {
+    return true;
+  }
+  if (!result.toolOutputs) return false;
+  if (publishLooksIncomplete(latestReply)) return false;
+
   try {
     return await isPublishedSurvey(surveyId);
   } catch (error) {
-    log.warn("copilot", "publish status unavailable", { surveyId, error: String(error) });
+    const restDenied = error instanceof FlashpointRestAccessError;
+    log.warn("copilot", "publish status unavailable", {
+      surveyId,
+      restDenied,
+      error: String(error),
+    });
+    // Never soft-accept LIVE from a public URL alone — wallet REST 401 is common and
+    // a draft survey already has a flashpointopinions.com link.
     return false;
   }
 }
@@ -80,11 +94,11 @@ export async function runCopilotAction(
   action: CopilotAction,
   shop: ShopProfile,
 ): Promise<CopilotActionResult> {
-  if (action !== "prep_notes" && legacyResearchMode() === "local") {
+  if (legacyResearchMode() === "local") {
     return {
       action,
       ok: false,
-      message: "Live survey and panel requests are disabled. Use Open research for a $0 plan and survey draft.",
+      message: "Live survey requests are disabled. Use Open research for a $0 plan and survey draft.",
       spentUsdc: 0,
       budgetUsdc: 0,
       code: "PAID_RESEARCH_DISABLED",
@@ -96,27 +110,19 @@ export async function runCopilotAction(
     shopId: shop.id,
     shopName: shop.name,
     activeSurveyId: shop.activeSurveyId,
-    syntheticPanelId: shop.syntheticPanelId,
   });
 
-  let result: CopilotActionResult;
-  if (action === "pulse_survey") {
-    result = await runPulseSurvey(shop);
-  } else if (action === "neighborhood_baseline") {
-    result = await runNeighborhoodBaseline(shop);
-  } else if (action === "prep_notes") {
-    result = await runPrepNotes(shop);
-  } else {
-    result = {
-      action,
-      ok: false,
-      message: "Unknown action",
-      spentUsdc: 0,
-      budgetUsdc: 0,
-      error: "Unknown action",
-      code: "UNKNOWN_ACTION",
-    };
-  }
+  const result = action === "pulse_survey"
+    ? await runPulseSurvey(shop)
+    : {
+        action,
+        ok: false,
+        message: "Unknown action",
+        spentUsdc: 0,
+        budgetUsdc: 0,
+        error: "Unknown action",
+        code: "UNKNOWN_ACTION",
+      };
 
   log.info("copilot", "action done", {
     action: result.action,
@@ -125,7 +131,6 @@ export async function runCopilotAction(
     spentUsdc: result.spentUsdc,
     budgetUsdc: result.budgetUsdc,
     surveyId: result.surveyId,
-    panelId: result.panelId,
     publicLinkUrl: result.publicLinkUrl,
     campaignId: result.campaignId,
     messagePreview: log.preview(result.message, 300),
@@ -134,7 +139,6 @@ export async function runCopilotAction(
 }
 
 async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
-  // If a prior run left publish mid-confirm, finish instead of spending on a redesign.
   const demo = usesDemoShop();
   const draft = await prisma.campaign.findFirst({
     where: {
@@ -179,6 +183,7 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
       action: "pulse",
       systemPrompt: pulseSurveySystemPrompt(shop, claimKey),
       userGoal: pulseSurveyUserGoal(shop, waste, focus),
+      toolBrief: pulseSurveyToolBrief(shop, waste, focus, claimKey),
       maxBudgetUsdc: PULSE_BUDGET,
       maxSteps: 14,
     });
@@ -225,7 +230,7 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
         ok: false,
         message:
           result.output +
-          "\n\nSaved as DRAFT. Click Generate pulse survey again to finish publish confirms (~$0.50–$1.00).",
+          "\n\nSaved as DRAFT. Click Generate pulse survey again to finish publish confirms (~$0.50–$1.50).",
         spentUsdc: result.spentUsdc,
         budgetUsdc: result.budgetUsdc,
         surveyId: artifacts.surveyId,
@@ -315,160 +320,6 @@ async function finishPulsePublish(opts: {
   } catch (err) {
     return budgetAwareError("pulse_survey", err, PULSE_FINISH_BUDGET);
   }
-}
-
-async function runNeighborhoodBaseline(
-  shop: ShopProfile,
-): Promise<CopilotActionResult> {
-  const surveyId = (await getActiveCampaign(shop.id))?.surveyId;
-  if (!surveyId) {
-    return {
-      action: "neighborhood_baseline",
-      ok: false,
-      message: "Publish a pulse survey before running the synthetic baseline.",
-      spentUsdc: 0,
-      budgetUsdc: BASELINE_BUDGET,
-      code: "NO_LIVE_SURVEY",
-    };
-  }
-
-  try {
-    const result = await runResearch({
-      action: "baseline",
-      flashpointTarget: { surveyId, zipCode: shop.zipCode },
-      systemPrompt: baselineSystemPrompt(shop),
-      userGoal: baselineUserGoal(shop, surveyId),
-      maxBudgetUsdc: BASELINE_BUDGET,
-      maxSteps: 12,
-    });
-
-    const { panelId, surveyId: reportedSurvey } = researchArtifacts(result, "panel");
-    const base = {
-      action: "neighborhood_baseline" as const,
-      spentUsdc: result.spentUsdc,
-      budgetUsdc: result.budgetUsdc,
-      surveyId,
-    };
-    if (!panelId || panelId === OPEN_PANEL || (reportedSurvey && reportedSurvey !== surveyId)) {
-      return {
-        ...base,
-        ok: false,
-        message: "Flashpoint did not return a synthetic panel for this survey.",
-        code: "NO_SYNTHETIC_PANEL",
-      };
-    }
-
-    await prisma.shop.update({
-      where: { id: shop.id },
-      data: { syntheticPanelId: panelId, syntheticSurveyId: surveyId },
-    });
-
-    try {
-      await refreshPanelSnapshot(shop.id, surveyId, panelId);
-    } catch (err) {
-      log.warn("copilot", "synthetic results pending", { surveyId, panelId, error: String(err) });
-      return {
-        ...base,
-        ok: true,
-        panelId,
-        message: "Synthetic results pending. Use Sync analytics to check again.",
-      };
-    }
-
-    return { ...base, ok: true, panelId, message: "Synthetic baseline synced." };
-  } catch (err) {
-    return budgetAwareError("neighborhood_baseline", err, BASELINE_BUDGET);
-  }
-}
-
-async function runPrepNotes(shop: ShopProfile): Promise<CopilotActionResult> {
-  const waste = await listWasteLogsToday(shop.id);
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey || legacyResearchMode() !== "paid") {
-    log.info("copilot", "prep_notes: local fallback", {
-      reason: !apiKey ? "missing_api_key" : legacyResearchMode(),
-      wasteCount: waste.length,
-    });
-    const tips = buildLocalPrepFallback(waste);
-    return {
-      action: "prep_notes",
-      ok: true,
-      message: tips,
-      spentUsdc: 0,
-      budgetUsdc: 0,
-    };
-  }
-
-  try {
-    log.info("copilot", "prep_notes: calling Claude (no Flashpoint)");
-    const anthropic = new Anthropic({ apiKey });
-    const message = await anthropic.messages.create({
-      model: ORCHESTRATOR_MODEL,
-      max_tokens: 800,
-      system: prepNotesSystemPrompt(shop),
-      messages: [
-        {
-          role: "user",
-          content: JSON.stringify({
-            ask: "Recommend tomorrow’s prep changes and what evidence would justify them.",
-            ...await buildPrivateContext(shop, waste),
-          }),
-        },
-      ],
-    });
-
-    const text = message.content
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join("\n")
-      .trim();
-
-    return {
-      action: "prep_notes",
-      ok: true,
-      message: text || buildLocalPrepFallback(waste),
-      spentUsdc: 0,
-      budgetUsdc: 0,
-    };
-  } catch (err) {
-    log.warn("copilot", "prep_notes Claude failed — using fallback", {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return {
-      action: "prep_notes",
-      ok: true,
-      message: buildLocalPrepFallback(waste),
-      spentUsdc: 0,
-      budgetUsdc: 0,
-    };
-  }
-}
-
-function buildLocalPrepFallback(
-  waste: { itemName: string; status: string; quantity: number }[],
-): string {
-  if (!waste.length) {
-    return [
-      "• No waste logged today — keep standard prep.",
-      "• Log sellouts and closing leftovers to establish a prep baseline.",
-    ].join("\n");
-  }
-
-  const soldOut = waste.filter((w) => w.status === "SOLD_OUT");
-  const leftover = waste.filter((w) => w.status === "LEFTOVER");
-  const lines: string[] = [];
-  for (const w of soldOut) {
-    lines.push(
-      `• Bake more ${w.itemName} tomorrow (sold out x${w.quantity} today).`,
-    );
-  }
-  for (const w of leftover) {
-    lines.push(
-      `• Cut ${w.itemName} prep (~${w.quantity} leftover) or push via 4pm promo.`,
-    );
-  }
-  lines.push("• Re-check QR pulse vs synthetic baseline before weekend prep.");
-  return lines.join("\n");
 }
 
 function budgetAwareError(

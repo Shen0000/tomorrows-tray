@@ -30,42 +30,42 @@ function share(question: QuestionFrequency | undefined, label: string) {
 
 export function SegmentChart({
   qr,
-  synthetic,
+  email,
 }: {
   qr: ParsedFrequencies | null;
-  synthetic: ParsedFrequencies | null;
+  email: ParsedFrequencies | null;
 }) {
   const qrQuestions = questionList(qr);
-  const syntheticQuestions = questionList(synthetic);
+  const emailQuestions = questionList(email);
   const questions = [
     ...qrQuestions,
-    ...syntheticQuestions.filter((question) => !matchingQuestion(qrQuestions, question)),
+    ...emailQuestions.filter((question) => !matchingQuestion(qrQuestions, question)),
   ];
 
   return (
     <div className="space-y-6" data-testid={questions.length ? "segment-chart" : "chart-empty"}>
       <p className="text-sm text-ink-muted">
-        QR responses: {qr?.totalResponses ?? "Pending sync"} · Synthetic completes: {synthetic?.totalResponses ?? "Pending"}
+        QR responses: {qr?.totalResponses ?? "Pending sync"} · Email responses: {email?.totalResponses ?? "Pending"}
       </p>
       {questions.length === 0 ? <p className="text-sm text-ink-muted">No answers to chart yet.</p> : (
         <div className="space-y-6" data-testid="all-questions">
           {questions.map((question, i) => {
             const qrQuestion = matchingQuestion(qrQuestions, question);
-            const syntheticQuestion = matchingQuestion(syntheticQuestions, question);
+            const emailQuestion = matchingQuestion(emailQuestions, question);
             const labels = new Set([
               ...(qrQuestion?.buckets ?? []).map(({ label }) => label),
-              ...(syntheticQuestion?.buckets ?? []).map(({ label }) => label),
+              ...(emailQuestion?.buckets ?? []).map(({ label }) => label),
             ]);
             const data = [...labels].map((label) => ({
               label,
               QR: share(qrQuestion, label),
-              Synthetic: share(syntheticQuestion, label),
+              Email: share(emailQuestion, label),
             }));
             return (
               <div key={question.questionId ?? i} className="border-t border-line pt-4" data-testid={`question-chart-${i}`}>
                 <p className="text-sm font-medium text-ink">{question.question ?? `Question ${i + 1}`}</p>
                 <p className="mb-2 text-xs text-ink-muted">
-                  Answered this question · QR n={qrQuestion?.totalResponses ?? "—"} · Synthetic n={syntheticQuestion?.totalResponses ?? "—"}
+                  Answered this question · QR n={qrQuestion?.totalResponses ?? "—"} · Email n={emailQuestion?.totalResponses ?? "—"}
                 </p>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
@@ -76,7 +76,7 @@ export function SegmentChart({
                       <Tooltip formatter={(value: number) => `${value}%`} />
                       <Legend />
                       <Bar dataKey="QR" fill="#0d7377" />
-                      <Bar dataKey="Synthetic" fill="#c45c26" />
+                      <Bar dataKey="Email" fill="#c45c26" />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

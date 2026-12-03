@@ -15,6 +15,20 @@ describe("needsFlashpointConfirm", () => {
     ).toBe(true);
   });
 
+  it("detects nested MCP final_text draft / awaiting publish", () => {
+    const envelope = JSON.stringify({
+      conversation_id: "conv_1",
+      task_name: "surveys_agent",
+      status: "completed",
+      result: {
+        survey_id: "surv_1",
+        final_text:
+          '```json\n{"survey_id":"surv_1","status":"awaiting_publish_confirmation"}\n```\nReply confirm to publish.',
+      },
+    });
+    expect(needsFlashpointConfirm(envelope)).toBe(true);
+  });
+
   it("does not flag completed publishes", () => {
     expect(
       needsFlashpointConfirm(

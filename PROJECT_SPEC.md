@@ -29,7 +29,7 @@ Clerk shop  →  profile + SOP context in our DB
 | Phase | “Real customers” means |
 | --- | --- |
 | MVP / default | Customers who scan the **counter QR** (Flashpoint public link) |
-| Phase 2+ | QR + email / first-party lists |
+| Phase 2+ | QR + Flashpoint first-party email lists (`create_email_list` / `send_email_list`, confirm-gated; no per-recipient USDC) |
 | Later optional | Paid panels (Prolific / Dynata / Cint) — slower, costlier, confirm/checkout heavy |
 
 Do **not** imply every free-form ask immediately fields a paid panel study.

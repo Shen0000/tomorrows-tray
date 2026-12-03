@@ -5,7 +5,7 @@ import { SegmentChart } from "./SegmentChart";
 
 describe("SegmentChart", () => {
   it("shows empty state when no snapshots", () => {
-    render(<SegmentChart qr={null} synthetic={null} />);
+    render(<SegmentChart qr={null} email={null} />);
     expect(screen.getByTestId("chart-empty")).toBeTruthy();
   });
 
@@ -29,7 +29,7 @@ describe("SegmentChart", () => {
           ],
           totalResponses: 3,
         }}
-        synthetic={null}
+        email={null}
       />,
     );
     expect(screen.getByTestId("all-questions")).toBeTruthy();

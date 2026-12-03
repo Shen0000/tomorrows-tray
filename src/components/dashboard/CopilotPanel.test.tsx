@@ -33,18 +33,21 @@ describe("CopilotPanel", () => {
     vi.unstubAllGlobals();
   });
 
-  it("disables chips while in-flight", async () => {
+  it("disables pulse while in-flight", async () => {
     const user = userEvent.setup();
     render(<CopilotPanel mode="mock" />);
 
     const btn = screen.getByTestId("copilot-pulse_survey");
     await user.click(btn);
-
-    expect(screen.getByTestId("copilot-prep_notes")).toBeDisabled();
-    expect(screen.getByTestId("copilot-neighborhood_baseline")).toBeDisabled();
+    expect(btn).toBeDisabled();
 
     await waitFor(() => {
       expect(screen.getByTestId("copilot-result")).toBeTruthy();
     });
+  });
+
+  it("disables pulse in local mode", () => {
+    render(<CopilotPanel mode="local" />);
+    expect(screen.getByTestId("copilot-pulse_survey")).toBeDisabled();
   });
 });

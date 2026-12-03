@@ -111,11 +111,10 @@ export async function createResearchJob(shop: ShopProfile, input: z.infer<typeof
     getActiveCampaign(shop.id),
   ]);
   const surveyId = campaign?.surveyId ?? null;
-  const snapshotPair = surveyId && await getLatestSnapshotPair(
-    shop.id, surveyId, shop.syntheticSurveyId === surveyId ? shop.syntheticPanelId : null,
-  );
+  const emailPanelId = campaign?.emailPanelId ?? campaign?.emailListId ?? null;
+  const snapshotPair = surveyId && await getLatestSnapshotPair(shop.id, surveyId, emailPanelId);
   const qr = snapshotPair ? snapshotPair.qr : null;
-  const synthetic = snapshotPair ? snapshotPair.synthetic : null;
+  const email = snapshotPair ? snapshotPair.email : null;
   const plan = planResearch({
     prompt: input.prompt,
     shop,
@@ -123,7 +122,7 @@ export async function createResearchJob(shop: ShopProfile, input: z.infer<typeof
     wasteRows,
     documents,
     qr: qr && { frequencies: parseFrequencies(qr.rawJson), syncedAt: qr.syncedAt },
-    synthetic: synthetic && { frequencies: parseFrequencies(synthetic.rawJson), syncedAt: synthetic.syncedAt },
+    email: email && { frequencies: parseFrequencies(email.rawJson), syncedAt: email.syncedAt },
   });
 
   const job = await prisma.researchJob.create({

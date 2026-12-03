@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FlashpointMCPClient } from "@/lib/flashpointClient";
-import { fetchPanelAnalytics, isCompletedPublicResponse } from "./surveyData";
+import {
+  fetchPanelAnalytics,
+  isCompletedEligibleResponse,
+  isCompletedPublicResponse,
+} from "./surveyData";
 import { reserveDemoBudget } from "./demoBudget";
 
 afterEach(() => {
@@ -50,6 +54,18 @@ describe("Flashpoint survey data", () => {
     ]) {
       expect(isCompletedPublicResponse({ ...response, ...override }, "survey", "resp_1")).toBe(false);
     }
+    expect(isCompletedEligibleResponse(
+      { ...response, panel_id: "el_test_list" },
+      "survey",
+      "resp_1",
+      ["el_test_list"],
+    )).toBe(true);
+    expect(isCompletedEligibleResponse(
+      { ...response, panel_id: "el_other" },
+      "survey",
+      "resp_1",
+      ["el_test_list"],
+    )).toBe(false);
   });
 });
 

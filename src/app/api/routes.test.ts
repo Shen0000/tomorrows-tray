@@ -3,14 +3,16 @@ import {
   resetResearchRunner,
   setResearchRunner,
 } from "@/server/flashpoint/runResearch";
-import baselineFixture from "@/server/flashpoint/__fixtures__/orchestrator-baseline.json";
 import { GET as getDashboard } from "./dashboard/route";
 import pulseFixture from "@/server/flashpoint/__fixtures__/orchestrator-pulse.json";
 import { ensurePendingRedemption } from "@/server/claim";
 import { upsertLiveCampaign } from "@/server/campaigns";
 import { getDemoShop } from "@/server/shops";
 import { POST as postWaste, GET as getWaste } from "./waste/route";
+import { PATCH as patchWaste, DELETE as deleteWaste } from "./waste/[id]/route";
 import { POST as postCopilot } from "./copilot/route";
+import { createWasteLog } from "@/server/waste";
+import { prisma } from "@/server/db";
 import { GET as getCampaigns } from "./campaigns/route";
 import { POST as postClaim, GET as getClaim } from "./claim/route";
 import { POST as postSync } from "./analytics/sync/route";
@@ -32,7 +34,7 @@ describe("API route handlers", () => {
     resetResearchRunner();
   });
 
-  it("POST /api/waste creates log; GET lists today", async () => {
+  it("POST /api/waste creates log; GET lists today and ranges", async () => {
     const res = await postWaste(
       jsonRequest("http://localhost/api/waste", {
         itemName: "Matcha Latte",
@@ -44,10 +46,53 @@ describe("API route handlers", () => {
     const created = (await res.json()) as { log: { itemName: string } };
     expect(created.log.itemName).toBe("Matcha Latte");
 
-    const list = await getWaste();
+    const list = await getWaste(new Request("http://localhost/api/waste"));
     expect(list.status).toBe(200);
-    const body = (await list.json()) as { logs: unknown[] };
+    const body = (await list.json()) as { logs: unknown[]; days: number };
+    expect(body.days).toBe(1);
     expect(body.logs.length).toBeGreaterThan(0);
+
+    const ranged = await getWaste(new Request("http://localhost/api/waste?days=14"));
+    expect(ranged.status).toBe(200);
+    expect(((await ranged.json()) as { days: number }).days).toBe(14);
+
+    const bad = await getWaste(new Request("http://localhost/api/waste?days=0"));
+    expect(bad.status).toBe(400);
+  });
+
+  it("PATCH and DELETE /api/waste/[id] mutate shop-scoped logs", async () => {
+    const shop = await getDemoShop();
+    const row = await createWasteLog({
+      itemName: "Croissant",
+      status: "LEFTOVER",
+      quantity: 5,
+    }, shop.id);
+
+    const patched = await patchWaste(
+      new Request(`http://localhost/api/waste/${row.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "SOLD_OUT", quantity: 8 }),
+      }),
+      { params: Promise.resolve({ id: row.id }) },
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      log: { id: row.id, status: "SOLD_OUT", quantity: 1 },
+    });
+
+    const missing = await deleteWaste(
+      new Request("http://localhost/api/waste/missing"),
+      { params: Promise.resolve({ id: "missing" }) },
+    );
+    expect(missing.status).toBe(404);
+
+    const deleted = await deleteWaste(
+      new Request(`http://localhost/api/waste/${row.id}`),
+      { params: Promise.resolve({ id: row.id }) },
+    );
+    expect(deleted.status).toBe(200);
+    expect(await prisma.wasteLog.findUnique({ where: { id: row.id } })).toBeNull();
   });
 
   it("POST /api/waste rejects invalid body", async () => {
@@ -120,16 +165,14 @@ describe("API route handlers", () => {
     expect(body.promoCode).toMatch(/^SP-/);
   });
 
-  it("syncs public responses and the configured synthetic panel independently", async () => {
-    setResearchRunner(async (options) => options.action === "baseline" ? baselineFixture : pulseFixture);
-    for (const action of ["pulse_survey", "neighborhood_baseline"]) {
-      const result = await postCopilot(jsonRequest("http://localhost/api/copilot", { action }));
-      expect(result.status).toBe(200);
-    }
+  it("syncs public-link analytics after a pulse survey", async () => {
+    setResearchRunner(async () => pulseFixture);
+    const result = await postCopilot(jsonRequest("http://localhost/api/copilot", { action: "pulse_survey" }));
+    expect(result.status).toBe(200);
 
     expect((await postSync()).status).toBe(200);
     const dashboard = await (await getDashboard()).json();
-    expect(dashboard.metrics).toMatchObject({ qrResponses: 4, syntheticCompletes: 30 });
+    expect(dashboard.metrics).toMatchObject({ qrResponses: 4 });
     expect(dashboard.chart.qr).not.toHaveProperty("responseIds");
   });
 });

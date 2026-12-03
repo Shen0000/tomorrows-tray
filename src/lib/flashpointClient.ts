@@ -467,7 +467,8 @@ export class FlashpointMCPClient {
         chargedUsdc: charged,
         spentUsdc: this.spentUsdc,
         conversationId,
-        preview: log.preview(content, 400),
+        // Keep enough of final_text / public URL for publish parsers when debugging.
+        preview: log.preview(content, 1600),
       });
 
       return {

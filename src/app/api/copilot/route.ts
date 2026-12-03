@@ -5,11 +5,7 @@ import { log } from "@/lib/log";
 import { runCopilotAction } from "@/server/copilot/actions";
 
 const bodySchema = z.object({
-  action: z.enum([
-    "pulse_survey",
-    "neighborhood_baseline",
-    "prep_notes",
-  ]),
+  action: z.enum(["pulse_survey"]),
 });
 
 export async function POST(request: Request) {

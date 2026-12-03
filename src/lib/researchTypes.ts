@@ -11,7 +11,7 @@ export type ResearchPlan = {
     periodDays: number;
     wasteEvents: number;
     qrResponses: number | null;
-    syntheticCompletes: number | null;
+    emailCompletes: number | null;
     sopExcerpts: number;
     evidenceAsOf: string;
   };

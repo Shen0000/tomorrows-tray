@@ -58,7 +58,10 @@ export async function claimByResponseId(responseId: string | null | undefined, c
 
     let verified: boolean;
     try {
-      verified = await verifyPublicResponse(campaign.surveyId, id);
+      const emailPanels = [campaign.emailPanelId, campaign.emailListId].filter(
+        (value): value is string => Boolean(value),
+      );
+      verified = await verifyPublicResponse(campaign.surveyId, id, emailPanels);
     } catch {
       return {
         ok: false,
