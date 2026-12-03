@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import type { SurveyHistoryItem, SurveyHistoryPage } from "@/lib/surveyTypes";
@@ -35,7 +36,7 @@ export function MailingListPanel({ initialEmails, onSent }: Props) {
   const emails = splitEmails(raw);
 
   const loadSurveys = useCallback(async () => {
-    const response = await fetch("/api/surveys");
+    const response = await fetchApi("/api/surveys");
     const data = await response.json() as SurveyHistoryPage & { error?: string };
     if (!response.ok) throw new Error(data.error ?? "Could not load surveys.");
     const sendable = data.surveys.filter((s) => s.publicLinkUrl);
@@ -54,7 +55,7 @@ export function MailingListPanel({ initialEmails, onSent }: Props) {
     setMessage(null);
     startTransition(async () => {
       try {
-        const res = await fetch("/api/mailing", {
+        const res = await fetchApi("/api/mailing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "save", emails }),
@@ -82,7 +83,7 @@ export function MailingListPanel({ initialEmails, onSent }: Props) {
     }
     startTransition(async () => {
       try {
-        const res = await fetch("/api/mailing", {
+        const res = await fetchApi("/api/mailing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "prepare", emails, surveyId }),
@@ -128,7 +129,7 @@ export function MailingListPanel({ initialEmails, onSent }: Props) {
     setError(null);
     startTransition(async () => {
       try {
-        const res = await fetch("/api/mailing", {
+        const res = await fetchApi("/api/mailing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchApi, logApiResult } from "@/lib/browserApi";
+import type { FlashpointToolResultSummary } from "@/lib/researchTypes";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -15,6 +17,7 @@ type CopilotResult = {
   panelId?: string | null;
   error?: string;
   code?: string;
+  flashpointCalls?: FlashpointToolResultSummary[];
 };
 
 type Props = {
@@ -33,12 +36,20 @@ export function CopilotPanel({ mode, onResult }: Props) {
     setResult(null);
     startTransition(async () => {
       try {
-        const res = await fetch("/api/copilot", {
+        const res = await fetchApi("/api/copilot", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "pulse_survey" }),
         });
         const data = (await res.json()) as CopilotResult;
+        logApiResult(res, "Pulse survey result", {
+          ok: data.ok,
+          code: data.code,
+          surveyId: data.surveyId,
+          spentUsdc: data.spentUsdc,
+          budgetUsdc: data.budgetUsdc,
+          flashpointCalls: data.flashpointCalls,
+        });
         const packed = { ...data, action: "pulse_survey" as const };
         setResult(packed);
         onResult?.(packed);

@@ -42,3 +42,7 @@ Add these variables to the environment you deploy to. Use **Production** for the
 Use the production domain shown in Vercel for the submission link. If the URL opens a Vercel team login, check **Settings → Deployment Protection** and test the stable production domain in an incognito window. In the app, sign in through Clerk, create a shop, log waste, upload a PDF with selectable text, and run saved-evidence research. Redeploy and reopen the shop to check that its records persist.
 
 Flashpoint runs in fixture mode on this deployment. Live publishing may exceed the Hobby request limit and should run through a separate execution path before being enabled for judges.
+
+## Troubleshoot browser requests
+
+Open the browser developer tools, select **Console**, and filter for `[tray:api]`. Entries show the request number, method, API path, HTTP status, elapsed time, and Vercel request ID when available. Pulse survey results include reported spend and individual Flashpoint tool charges when the run reports them. Research approvals, survey syncs, and document uploads log a short result summary. For provider logs while a survey is running, use the **Logs** tab in Vercel.

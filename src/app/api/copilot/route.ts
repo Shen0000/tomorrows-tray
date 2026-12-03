@@ -23,6 +23,9 @@ export async function POST(request: Request) {
       log.warn("api", "POST /api/copilot → 402", { action, code: result.code });
       return NextResponse.json(result, { status: 402 });
     }
+    if (!result.ok && result.code === "SURVEY_SAVE_FAILED") {
+      return NextResponse.json(result, { status: 503 });
+    }
     if (!result.ok) {
       log.warn("api", "POST /api/copilot → 400", {
         action,

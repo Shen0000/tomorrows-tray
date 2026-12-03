@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
@@ -53,7 +54,7 @@ export function DashboardClient({ showOwnerControls = false }: { showOwnerContro
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/dashboard");
+      const res = await fetchApi("/api/dashboard");
       const json = (await res.json()) as DashboardData & { error?: string };
       if (!res.ok) {
         setError(json.error ?? "Failed to load dashboard");
@@ -71,7 +72,7 @@ export function DashboardClient({ showOwnerControls = false }: { showOwnerContro
   }, [refresh]);
 
   const refreshActionItems = useCallback(async (force = true) => {
-    const res = await fetch(force ? "/api/action-items?refresh=1" : "/api/action-items");
+    const res = await fetchApi(force ? "/api/action-items?refresh=1" : "/api/action-items");
     if (!res.ok) return;
     const items = (await res.json()) as ActionItemsData;
     setData((prev) => (prev ? { ...prev, actionItems: items } : prev));

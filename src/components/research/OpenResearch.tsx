@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi, logApiResult } from "@/lib/browserApi";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -142,7 +143,7 @@ export function OpenResearch({ flashpointMode }: { flashpointMode: FlashpointRes
     setHistoryError("");
     try {
       const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      const response = await fetch(`/api/research${query}`, { signal });
+      const response = await fetchApi(`/api/research${query}`, { signal });
       const data = await response.json() as ResearchHistory & { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Could not load research history.");
       if (signal?.aborted) return;
@@ -175,12 +176,17 @@ export function OpenResearch({ flashpointMode }: { flashpointMode: FlashpointRes
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/research", {
+      const response = await fetchApi("/api/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt, maxBudgetUsdc: method === "flashpoint" ? FLASHPOINT_SURVEY_BUDGET_USDC : 0 }),
       });
       const data = await response.json() as { job?: ResearchJobView; error?: string };
+      logApiResult(response, "Research quote result", {
+        jobId: data.job?.id,
+        status: data.job?.status,
+        maxBudgetUsdc: data.job?.maxBudgetUsdc,
+      });
       if (!response.ok || !data.job) throw new Error(data.error ?? "Could not create the plan.");
       remember(data.job);
       setPrompt("");
@@ -195,11 +201,19 @@ export function OpenResearch({ flashpointMode }: { flashpointMode: FlashpointRes
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`/api/research/${encodeURIComponent(id)}/${action}`, {
+      const response = await fetchApi(`/api/research/${encodeURIComponent(id)}/${action}`, {
         method: "POST",
         ...(recovery ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(recovery) } : {}),
       });
       const data = await response.json() as { job?: ResearchJobView; error?: string };
+      logApiResult(response, `Research ${action} result`, {
+        jobId: id,
+        status: data.job?.status,
+        spentUsdc: data.job?.spentUsdc,
+        maxBudgetUsdc: data.job?.maxBudgetUsdc,
+        spendingUnconfirmed: data.job?.flashpoint?.spendingUnconfirmed,
+        canResume: data.job?.flashpoint?.canResume,
+      });
       if (data.job) remember(data.job);
       if (!response.ok || !data.job) throw new Error(data.error ?? "Could not update the research job.");
     } catch (err) {

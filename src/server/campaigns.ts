@@ -1,4 +1,4 @@
-import { prisma } from "./db";
+import { prisma, saveSurveyTransaction } from "./db";
 
 export type UpsertLiveCampaignInput = {
   shopId: string;
@@ -20,7 +20,7 @@ export async function upsertLiveCampaign(input: UpsertLiveCampaignInput) {
   const maxRedemptions = input.maxRedemptions ?? 25;
   const status = input.status ?? "LIVE";
 
-  return prisma.$transaction(async (transaction) => {
+  return saveSurveyTransaction(async (transaction) => {
     const researchJob = await transaction.researchJob.findFirst({
       where: { surveyId: input.surveyId, maxBudgetUsdc: { gt: 0 } },
       select: { id: true },

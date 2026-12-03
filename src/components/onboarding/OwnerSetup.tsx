@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi, logApiResult } from "@/lib/browserApi";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,7 @@ export function OwnerSetup({
     setSaving(true);
     setProfileFeedback("");
     try {
-      const response = await fetch("/api/shop", {
+      const response = await fetchApi("/api/shop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -71,8 +72,12 @@ export function OwnerSetup({
     setUploading(true);
     setUploadFeedback("");
     try {
-      const response = await fetch("/api/documents", { method: "POST", body: form });
+      const response = await fetchApi("/api/documents", { method: "POST", body: form });
       const result = await response.json() as { document?: DocumentEntry; error?: string };
+      logApiResult(response, "Document upload result", {
+        saved: response.ok && Boolean(result.document),
+        kind: result.document?.kind,
+      });
       if (!response.ok || !result.document) throw new Error(result.error ?? "Could not upload document.");
       const document = result.document;
       setDocuments((current) => [document, ...current]);

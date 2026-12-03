@@ -4,7 +4,7 @@ import { FLASHPOINT_SURVEY_BUDGET_USDC, type ResearchHistory, type ResearchJobVi
 import { log } from "@/lib/log";
 import { getLatestSnapshotPair, parseFrequencies } from "../analytics";
 import { getActiveCampaign } from "../campaigns";
-import { prisma } from "../db";
+import { prisma, saveSurveyTransaction } from "../db";
 import { loadDocumentExcerpts } from "../documents";
 import { isPublishedSurvey } from "../flashpoint/surveyData";
 import { flashpointResearchMode } from "../researchPolicy";
@@ -224,7 +224,7 @@ async function approveFlashpointJob(job: ResearchJob, resume = false) {
   async function checkpoint(next: FlashpointProgress) {
     let verified = next;
     try {
-      await prisma.$transaction(async (transaction) => {
+      await saveSurveyTransaction(async (transaction) => {
         const candidate = next.surveyId;
         const campaign = candidate && await transaction.campaign.findFirst({
           where: { surveyId: candidate }, select: { id: true },
