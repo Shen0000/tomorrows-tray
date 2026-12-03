@@ -106,15 +106,29 @@ describe("API route handlers", () => {
   });
 
   it("POST /api/copilot pulse_survey persists campaign", async () => {
+    setResearchRunner(async ({ onStepLog }) => {
+      onStepLog?.({
+        step: 1,
+        kind: "tool_result",
+        toolName: "tool_survey",
+        chargedUsdc: 0.5,
+        isError: false,
+        conversationId: "private-conversation",
+        toolInput: { brief: "Private research notes" },
+        textPreview: "Raw provider output",
+      });
+      return pulseFixture;
+    });
+
     const res = await postCopilot(
       jsonRequest("http://localhost/api/copilot", {
         action: "pulse_survey",
       }),
     );
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; surveyId: string };
-    expect(body.ok).toBe(true);
-    expect(body.surveyId).toBe("surv_pulse_demo_001");
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, surveyId: "surv_pulse_demo_001" });
+    expect(body.flashpointCalls).toEqual([{ step: 1, chargedUsdc: 0.5, isError: false }]);
 
     const campaigns = await getCampaigns();
     const cBody = (await campaigns.json()) as {
@@ -159,7 +173,7 @@ describe("API route handlers", () => {
       transaction.mockRejectedValueOnce(error);
     }
 
-    prisma.$transaction = transaction as typeof originalTransaction;
+    Object.assign(prisma, { $transaction: transaction });
     let response: Response;
     try {
       response = await postCopilot(jsonRequest("http://localhost/api/copilot", { action: "pulse_survey" }));

@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -26,7 +27,7 @@ export function WasteChat({ onLogged }: Props) {
     setResult(null);
     startTransition(async () => {
       try {
-        const res = await fetch("/api/waste/parse", {
+        const res = await fetchApi("/api/waste/parse", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text }),

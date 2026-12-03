@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -27,7 +28,7 @@ export function QuickLog({ menuItems, onLogged }: Props) {
     const qty = status === "SOLD_OUT" ? 1 : quantity;
     startTransition(async () => {
       try {
-        const res = await fetch("/api/waste", {
+        const res = await fetchApi("/api/waste", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ itemName, status, quantity: qty }),

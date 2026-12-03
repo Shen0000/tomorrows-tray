@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -54,7 +55,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
 
   const loadHistory = useCallback(async () => {
     try {
-      const res = await fetch("/api/waste?days=14");
+      const res = await fetchApi("/api/waste?days=14");
       const data = (await res.json()) as { logs?: WasteLogRow[]; error?: string };
       if (!res.ok) {
         setError(data.error ?? "Could not load history");
@@ -106,7 +107,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
     setError(null);
     startTransition(async () => {
       try {
-        const res = await fetch(`/api/waste/${id}`, {
+        const res = await fetchApi(`/api/waste/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -134,7 +135,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
     setError(null);
     startTransition(async () => {
       try {
-        const res = await fetch(`/api/waste/${id}`, { method: "DELETE" });
+        const res = await fetchApi(`/api/waste/${id}`, { method: "DELETE" });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) {
           setError(data.error ?? "Could not delete log");

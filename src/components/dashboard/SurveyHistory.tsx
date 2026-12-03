@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi, logApiResult } from "@/lib/browserApi";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { QrModal } from "@/components/dashboard/QrModal";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ export function SurveyHistory() {
 
   const load = useCallback(async (cursor?: string | null) => {
     const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    const response = await fetch(`/api/surveys${query}`);
+    const response = await fetchApi(`/api/surveys${query}`);
     const data = await response.json() as SurveyHistoryPage & { error?: string };
     if (!response.ok) throw new Error(data.error ?? "Could not load surveys.");
     setPage((current) => cursor && current
@@ -32,8 +33,15 @@ export function SurveyHistory() {
     setSyncMessage("");
     startBusy(async () => {
       try {
-        const response = await fetch("/api/surveys/sync", { method: "POST" });
+        const response = await fetchApi("/api/surveys/sync", { method: "POST" });
         const data = await response.json() as SurveySyncResult & { error?: string };
+        logApiResult(response, "Survey sync result", {
+          ok: data.ok,
+          spentUsdc: data.spentUsdc,
+          surveys: data.results?.map(({ surveyId, ok, responses, chargedUsdc }) => ({
+            surveyId, ok, responses, chargedUsdc,
+          })),
+        });
         if (!response.ok && response.status !== 207) {
           throw new Error(data.error ?? data.message ?? "Sync failed.");
         }

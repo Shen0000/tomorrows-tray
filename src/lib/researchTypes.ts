@@ -1,5 +1,11 @@
 /** Cap for open-research Flashpoint publish (create + confirms; same order as pulse). */
 export const FLASHPOINT_SURVEY_BUDGET_USDC = 2.5;
+
+export type FlashpointToolResultSummary = {
+  step: number;
+  chargedUsdc?: number;
+  isError?: boolean;
+};
 export type FlashpointResearchMode = "mock" | "live";
 
 export type ResearchFocus = "availability" | "surplus" | "timing" | "menu" | "general";

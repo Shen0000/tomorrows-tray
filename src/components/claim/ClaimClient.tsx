@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import { useEffect, useState, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ export function ClaimClient() {
   function claim(id: string) {
     startTransition(async () => {
       try {
-        const res = await fetch("/api/claim", {
+        const res = await fetchApi("/api/claim", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ response_id: id, campaign: claimKey }),

@@ -1,4 +1,6 @@
 import { log } from "@/lib/log";
+import type { OrchestratorStepLog } from "@/lib/orchestrator";
+import type { FlashpointToolResultSummary } from "@/lib/researchTypes";
 import { prisma } from "../db";
 import { upsertLiveCampaign } from "../campaigns";
 import { legacyResearchMode } from "../researchPolicy";
@@ -28,6 +30,7 @@ export type CopilotActionResult = {
   panelId?: string | null;
   publicLinkUrl?: string | null;
   campaignId?: string | null;
+  flashpointCalls?: FlashpointToolResultSummary[];
   error?: string;
   code?: string;
 };
@@ -75,8 +78,15 @@ export async function runCopilotAction(
     activeSurveyId: shop.activeSurveyId,
   });
 
+  const flashpointCalls: FlashpointToolResultSummary[] = [];
+  function recordToolResult(step: OrchestratorStepLog) {
+    if (step.kind === "tool_result" && step.toolName === "tool_survey") {
+      flashpointCalls.push({ step: step.step, chargedUsdc: step.chargedUsdc, isError: step.isError });
+    }
+  }
+
   const result = action === "pulse_survey"
-    ? await runPulseSurvey(shop)
+    ? await runPulseSurvey(shop, recordToolResult)
     : {
         action,
         ok: false,
@@ -98,10 +108,13 @@ export async function runCopilotAction(
     campaignId: result.campaignId,
     messagePreview: log.preview(result.message, 300),
   });
-  return result;
+  return { ...result, flashpointCalls };
 }
 
-async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
+async function runPulseSurvey(
+  shop: ShopProfile,
+  onStepLog: (step: OrchestratorStepLog) => void,
+): Promise<CopilotActionResult> {
   const draft = await prisma.campaign.findFirst({
     where: {
       shopId: shop.id,
@@ -123,7 +136,7 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
       surveyId: draft.surveyId,
       conversationId: draft.conversationId,
       publicLinkUrl: draft.publicLinkUrl,
-    });
+    }, onStepLog);
   }
 
   const waste = await listWasteLogsToday(shop.id);
@@ -147,6 +160,7 @@ async function runPulseSurvey(shop: ShopProfile): Promise<CopilotActionResult> {
       toolBrief: pulseSurveyToolBrief(shop, waste, focus),
       maxBudgetUsdc: PULSE_BUDGET,
       maxSteps: 14,
+      onStepLog,
     });
 
     const artifacts = researchArtifacts(result, "tool_survey");
@@ -226,7 +240,7 @@ async function finishPulsePublish(opts: {
   surveyId: string;
   conversationId: string;
   publicLinkUrl: string;
-}): Promise<CopilotActionResult> {
+}, onStepLog: (step: OrchestratorStepLog) => void): Promise<CopilotActionResult> {
   log.info("copilot", "pulse finish-publish start", {
     ...opts,
     budgetUsdc: PULSE_FINISH_BUDGET,
@@ -240,6 +254,7 @@ async function finishPulsePublish(opts: {
       userGoal: finishPublishUserGoal(opts),
       maxBudgetUsdc: PULSE_FINISH_BUDGET,
       maxSteps: 8,
+      onStepLog,
     });
 
     completedPulse = {

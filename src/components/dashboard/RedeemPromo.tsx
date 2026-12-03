@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi } from "@/lib/browserApi";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -16,7 +17,7 @@ export function RedeemPromo() {
         setResult(null);
         startTransition(async () => {
           try {
-            const response = await fetch("/api/redeem", {
+            const response = await fetchApi("/api/redeem", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ promoCode: code }),
