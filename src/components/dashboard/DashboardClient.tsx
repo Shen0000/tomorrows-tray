@@ -5,7 +5,7 @@ import { UserButton } from "@clerk/nextjs";
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import {
   ArrowDown, ArrowUpRight, CalendarDays, ChartColumnIncreasing, ClipboardList,
-  LayoutDashboard, Mail, MessageSquare, QrCode, Settings2,
+  LayoutDashboard, MessageSquare, QrCode, Settings2,
 } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { fetchApi } from "@/lib/browserApi";
 import type { FlashpointResearchMode } from "@/lib/researchTypes";
 import { ActionItems, type ActionItemsData } from "./ActionItems";
 import { CopilotPanel } from "./CopilotPanel";
+import { SurveyCardHeader } from "./SurveyCardHeader";
 import { MailingListPanel } from "./MailingListPanel";
 import { QrModal } from "./QrModal";
 import { QuickLog } from "./QuickLog";
@@ -42,7 +43,6 @@ type DashboardData = {
   metrics: {
     wasteToday: number;
     qrResponses: number;
-    emailResponses: number | null;
   };
   mailingEmails: string[];
   actionItems: ActionItemsData | null;
@@ -204,17 +204,16 @@ export function DashboardClient({ showOwnerControls = false }: { showOwnerContro
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3" aria-label="Shop activity counts">
+                <div className="grid gap-3 sm:grid-cols-2" aria-label="Shop activity counts">
                   {[
                     { label: "Waste entries", value: data.metrics.wasteToday, detail: "Recorded today", icon: ClipboardList, tone: "bg-paper-deep text-forest" },
                     { label: "QR responses", value: data.metrics.qrResponses, detail: publicUrl ? "Current pulse survey" : "No live pulse", icon: QrCode, tone: "bg-sunrise-tint text-accent" },
-                    { label: "Email responses", value: data.metrics.emailResponses, detail: data.metrics.emailResponses === null ? "Pending sync" : "Current pulse survey", icon: Mail, tone: "bg-paper-deep text-forest" },
                   ].map(({ label, value, detail, icon: Icon, tone }) => (
-                    <div key={label} className="flex min-w-0 items-start gap-3 rounded-2xl border border-line bg-paper p-4 sm:flex-col sm:gap-4 xl:flex-row">
+                    <div key={label} className="flex min-w-0 items-start gap-3 rounded-2xl border border-line bg-paper p-4 sm:gap-4">
                       <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${tone}`}><Icon aria-hidden="true" className="size-4.5" /></span>
                       <dl className="min-w-0">
                         <dt className="text-sm font-semibold text-ink">{label}</dt>
-                        <dd className="mt-1 text-2xl leading-none font-bold tracking-tight text-forest tabular-nums">{value ?? "—"}</dd>
+                        <dd className="mt-1 text-2xl leading-none font-bold tracking-tight text-forest tabular-nums">{value}</dd>
                         <dd className="mt-1.5 text-xs text-ink-muted">{detail}</dd>
                       </dl>
                     </div>
@@ -241,22 +240,18 @@ export function DashboardClient({ showOwnerControls = false }: { showOwnerContro
             {data && tab === "research" ? (
               <div className="space-y-5 sm:space-y-6">
                 <div className="workspace-card"><OpenResearch flashpointMode={data.flashpointResearchMode} /></div>
-                <div className="grid gap-5 lg:grid-cols-[1.15fr_1fr]">
-                  <div className="workspace-card">
-                    <CopilotPanel
-                      mode={data.legacyResearchMode ?? "local"}
-                      onResult={(result) => {
-                        void refresh();
-                        if (result.ok && result.publicLinkUrl) setQrOpen(true);
-                      }}
-                    />
-                  </div>
-                  <section className="workspace-card space-y-4" aria-labelledby="survey-qr-heading">
-                    <div className="grid size-10 place-items-center rounded-xl bg-sunrise-tint text-accent"><QrCode aria-hidden="true" className="size-5" /></div>
-                    <h2 id="survey-qr-heading" className="font-display text-2xl tracking-tight text-forest">Survey QR</h2>
-                    <p className="text-sm leading-relaxed text-ink-muted">
+                <div className="grid gap-5 lg:grid-cols-2">
+                  <CopilotPanel
+                    mode={data.legacyResearchMode ?? "local"}
+                    onResult={(result) => {
+                      void refresh();
+                      if (result.ok && result.publicLinkUrl) setQrOpen(true);
+                    }}
+                  />
+                  <section className="workspace-card grid content-start gap-4" aria-labelledby="survey-qr-heading">
+                    <SurveyCardHeader id="survey-qr-heading" title="Survey QR" icon={QrCode}>
                       {publicUrl ? "Show this code at the counter so customers can open your pulse survey." : "Generate a pulse survey to get a QR code for the counter."}
-                    </p>
+                    </SurveyCardHeader>
                     <div className="flex flex-wrap items-center gap-3">
                       <Button type="button" disabled={!publicUrl} onClick={() => setQrOpen(true)} data-testid="open-qr">Show QR</Button>
                       {publicUrl ? (

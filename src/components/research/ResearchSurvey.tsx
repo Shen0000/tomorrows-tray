@@ -4,6 +4,7 @@ import { useState } from "react";
 import { QrModal } from "@/components/dashboard/QrModal";
 import { Button } from "@/components/ui/button";
 import type { ResearchJobView } from "@/lib/researchTypes";
+import { SurveyResponses } from "./SurveyResponses";
 
 export function ResearchSurvey({
   survey,
@@ -28,28 +29,12 @@ export function ResearchSurvey({
           <QrModal url={survey.surveyUrl} open={showQr} onClose={() => setShowQr(false)} />
         </div>
       ) : null}
-      <p className="text-ink-muted">Response sync lives under Insights → Sync all responses.</p>
       {survey.canResume ? (
         <Button size="sm" variant="outline" disabled={busy} onClick={onResume}>
           Resume publish · up to {survey.remainingUsdc.toFixed(2)} USDC
         </Button>
       ) : null}
-      {survey.syncedAt ? (
-        <p className="text-ink-muted">
-          {survey.confirmedResponses === null ? "Response count unavailable" : `${survey.confirmedResponses} public-link responses`}
-          {" · "}<time dateTime={survey.syncedAt}>Last synced {survey.syncedAt.slice(0, 10)}</time>
-        </p>
-      ) : null}
-      {survey.frequencies.length ? (
-        <dl className="space-y-2">
-          {survey.frequencies.map(({ question, total, answers }, index) => (
-            <div key={index}>
-              <dt className="font-medium">{question}{total === null ? "" : ` (n=${total})`}</dt>
-              <dd className="text-ink-muted">{answers.map(({ label, count }) => `${label}: ${count}`).join(" · ")}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
+      {survey.surveyUrl || survey.syncedAt || survey.frequencies.length ? <SurveyResponses {...survey} /> : null}
     </section>
   );
 }

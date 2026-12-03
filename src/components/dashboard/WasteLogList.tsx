@@ -236,7 +236,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="danger"
                 disabled={pending}
                 onClick={() => remove(row.id)}
                 data-testid={`waste-delete-${row.id}`}
