@@ -5,3 +5,13 @@ artifacts/
 *.log
 .DS_Store
 .cursor/
+.next/
+prisma/dev.db
+prisma/dev.db-journal
+prisma/test.db
+prisma/test.db-journal
+prisma/*.db
+prisma/*.db-journal
+coverage/
+playwright-report/
+test-results/

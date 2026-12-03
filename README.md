@@ -1,127 +1,100 @@
-# Flashpoint.AI hackathon
+# ShelfPulse
 
-Research platform integration notes based on [Flashpoint.AI docs](https://docs.flashpoint.ai/llms-full.txt).
+Demand intelligence for local food shops: **waste → Flashpoint QR pulse → synthetic neighborhood baseline → late-day promo claim**.
 
-## Core libraries (server-side)
+Hackathon Phase 0 wedge on Next.js + Prisma SQLite + Flashpoint MCP (x402) + Claude. Product north star and schema live in [`PROJECT_SPEC.md`](PROJECT_SPEC.md).
 
-Project-agnostic modules (no domain UI):
-
-- [`src/lib/flashpointClient.ts`](src/lib/flashpointClient.ts) — wallet JWT, MCP `listTools` / `callTool` with x402 + `maxBudgetUsdc`
-- [`src/lib/orchestrator.ts`](src/lib/orchestrator.ts) — Claude (`claude-sonnet-5-5`) tool loop over Flashpoint MCP tools
-
-Requires `WALLET_PRIVATE_KEY` and `ANTHROPIC_API_KEY` (see `.env.example`). Never expose these via `NEXT_PUBLIC_*`.
+## Quick start
 
 ```bash
-npm run orchestrator_test
-```
+cp .env.example .env
+# Fill WALLET_PRIVATE_KEY (Base USDC), ANTHROPIC_API_KEY
+# DATABASE_URL="file:./dev.db" and APP_ORIGIN=http://localhost:3000 are required
 
-## MCP + x402 smoke test
-
-Standalone script that proves wallet JWT auth → MCP handshake → paid `demographics` via x402 USDC on Base (~$0.05).
-
-```bash
-cp .env.example .env   # set WALLET_PRIVATE_KEY (Base USDC-funded)
 npm install
-npm run smoke
+npm run db:push
+npm run db:seed
+npm run dev
 ```
 
-Artifacts land in `artifacts/` (`tools-list.json`, `demographics.json`). Human OAuth MCP in Cursor is a no-payment alternative; this script is specifically for the wallet + x402 path.
+Open [http://localhost:3000/dashboard](http://localhost:3000/dashboard).
 
-### Visualize demographics
+**Cost warning:** Copilot chips `pulse_survey` (≤ ~$2) and `neighborhood_baseline` (≤ ~$0.70) spend real USDC via x402 unless `MOCK_FLASHPOINT=1`. Prep notes are local Claude only ($0 Flashpoint). Keep a few dollars of USDC on Base for demos.
+
+Flashpoint’s efficient survey path is **one** `tool_survey` brief (design + SurveyCheck + publish intent) then **`confirm`** on the same `conversation_id` (~$0.50 + ~$0.50). The orchestrator auto-drains confirm gates so Claude does not burn extra paid redesign calls. Incomplete publishes save as `DRAFT`; clicking pulse again finishes confirms.
+
+### Env (server-only)
+
+| Variable | Purpose |
+| --- | --- |
+| `WALLET_PRIVATE_KEY` | EVM key for Flashpoint wallet JWT + x402 |
+| `ANTHROPIC_API_KEY` | Claude orchestrator / prep notes |
+| `DATABASE_URL` | Prisma SQLite, e.g. `file:./dev.db` |
+| `APP_ORIGIN` | Origin for claim redirects (`/claim?response_id={{response_id}}`) |
+| `MOCK_FLASHPOINT=1` | Use fixture orchestrator (no USDC) — useful for UI/e2e |
+| `RUN_LIVE_FP=1` | Opt-in live Vitest suite |
+
+Never put wallet or Anthropic keys in `NEXT_PUBLIC_*`.
+
+### Tunnel for real phone QR → claim
+
+Flashpoint complete redirects must hit a URL your phone can open:
+
+1. Run `npm run dev`
+2. Expose with ngrok / Cloudflare Tunnel HTTPS
+3. Set `APP_ORIGIN` to that HTTPS origin and restart
+4. Publish pulse survey so the redirect is `{APP_ORIGIN}/claim?response_id={{response_id}}`
+
+## Scripts
+
+| Script | What |
+| --- | --- |
+| `npm run dev` | Next.js App Router |
+| `npm run build` / `start` | Production |
+| `npm run db:push` / `db:seed` / `db:reset` | Prisma SQLite |
+| `npm test` | Vitest unit + API + RTL (mocked Flashpoint, no USDC) |
+| `npm run test:e2e` | Playwright against `next dev` with `MOCK_FLASHPOINT=1` |
+| `npm run test:live` | Opt-in live Flashpoint Vitest (`RUN_LIVE_FP=1`) |
+| `npm run smoke` | Live wallet JWT + paid `demographics` (~$0.05) |
+| `npm run orchestrator_test` | Live Claude ↔ MCP tool loop |
+
+## Phase 0 demo script
+
+1. Seed shop → log 3 waste events (2 sold out, 1 leftover).
+2. Copilot: **Generate pulse survey** → show QR modal.
+3. Copilot: **Neighborhood baseline** → chart populates after sync/snapshots.
+4. Copilot: **Tomorrow's prep notes** (local Claude).
+5. Open `/claim?response_id=…` (from sync or a pending redemption) → one promo code.
+6. Pitch: next is Clerk + SOP context + free-form research on the same Flashpoint loop.
+
+## Architecture (MVP)
+
+```
+Browser (/dashboard, /claim)
+  → Route Handlers
+      → Prisma / SQLite
+      → src/server/copilot/* (domain prompts + actions)
+      → src/server/flashpoint/runResearch.ts façade
+          → src/lib/orchestrator.ts + flashpointClient.ts  (agnostic)
+              → Flashpoint MCP + x402 + Anthropic
+```
+
+Tests inject doubles via `setResearchRunner`. CI default never spends USDC.
+
+## Core libs (server-side)
+
+- [`src/lib/flashpointClient.ts`](src/lib/flashpointClient.ts) — wallet JWT, MCP, x402, `maxBudgetUsdc`
+- [`src/lib/orchestrator.ts`](src/lib/orchestrator.ts) — Claude (`claude-sonnet-5-5`) tool loop
 
 ```bash
-npm run viz
+npm run smoke              # ~$0.05 demographics
+npm run orchestrator_test  # live multi-tool run
 ```
 
-Open [http://localhost:4173/viz/](http://localhost:4173/viz/) to chart `artifacts/demographics.json`.
+Artifacts: `artifacts/tools-list.json`, `artifacts/demographics.json`. Viz: `npm run viz` → [http://localhost:4173/viz/](http://localhost:4173/viz/).
 
-## What Flashpoint is
+## Flashpoint notes
 
-A research platform: natural-language brief → plan survey → recruit (synthetic or real panels) → analyze → export. Same domain model across Chat UI, MCP, and REST.
+Docs: [llms-full](https://docs.flashpoint.ai/llms-full.txt) · [quickstart](https://docs.flashpoint.ai/quickstart) · [auth](https://docs.flashpoint.ai/authentication) · [MCP](https://docs.flashpoint.ai/mcp-capabilities)
 
-## Three entry points
-
-| Surface | Best for | Auth |
-| --- | --- | --- |
-| Chat UI (`app.flashpoint.ai`) | Humans | Auth0 |
-| MCP (`https://api.flashpoint.ai/mcp`) | Agents / apps driving research via tools | OAuth (humans) or wallet JWT + x402 USDC (autonomous) |
-| REST (`https://api.flashpoint.ai/api/v1/...`) | Server-side survey CRUD / analyze / export | Bearer JWT (no static API keys) |
-
-**Hackathon default:** MCP from Cursor/Claude, or call MCP tools from an app. Use REST when you need programmatic survey document control without the agent loop.
-
-## MCP tools
-
-Six top-level tools; survey work goes through one of them:
-
-- **`tool_survey`** — all survey work via NL `brief` (+ optional `survey_id`, `conversation_id`). Internally ~150 tools (design, quotas, publish, Prolific/Dynata/Cint, analysis, export). Confirm gates on money/destructive actions; reuse `conversation_id`.
-- **`panel`** — `create` / `create_and_run` synthetic personas (max 200), or `recruit` paid sample.
-- **`demographics`** — census-backed place stats to ground panels.
-- **`presentation`** — `.pptx` from analysis.
-- **`chat`** — orchestrator for multi-domain / ads / maps / files; **not** for survey work.
-- **`payment_confirmation`** — wallet agents only (x402).
-
-Transport: MCP Streamable HTTP JSON-RPC `tools/call`. Humans on OAuth are subscription-billed; wallet agents pay per call (e.g. `tool_survey` $0.50, `panel` create $0.50 / create_and_run $0.60).
-
-### Connect MCP (human OAuth)
-
-```
-https://api.flashpoint.ai/mcp
-```
-
-First tool call opens Auth0 login → team picker → 24h JWT bound to `(user_id, team_id)`.
-
-## Core research loop
-
-```
-brief → tool_survey → draft survey
-demographics → panel create (optional grounding)
-draft + panel → panel create_and_run
-responses → tool_survey analyze / export
-analysis → presentation (.pptx)
-```
-
-Typical hackathon path: draft survey → optional `demographics` → synthetic `panel` `create_and_run` → crosstabs / AI summary → optional PPTX. Paid Prolific/Dynata/Cint needs confirm + Stripe (or x402 for agents).
-
-## REST highlights
-
-- Create: `POST /api/v1/surveys`
-- Document model: Survey → Blocks → Questions (20+ types: select, grid, NPS, MaxDiff, conjoint, etc.)
-- Lifecycle: draft → publish (gated by `surveycheck`) → pause / complete; versioned
-- Analyze: frequencies, crosstabs, NPS, exports CSV/XLSX/DOCX/PDF
-- Synthetic responses tagged `source=synthetic` and segmentable by `panel_id`
-
-Example create:
-
-```bash
-curl -X POST https://api.flashpoint.ai/api/v1/surveys \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{
-    "name": "Brand Perception Study",
-    "objective": "Understand buyer perception vs competitors",
-    "language": "en",
-    "subtype": "online",
-    "audience_description": "US adults 25-54 who purchased SaaS in the last 12 months",
-    "sample_size": 500,
-    "survey_time_minutes": 12
-  }'
-```
-
-## Auth takeaway
-
-No API keys. Bearer JWT only.
-
-- Human-driven hackathon app: MCP OAuth (team-scoped, 24h)
-- Fully autonomous agent: wallet challenge → EIP-191 sign → 1h JWT + x402 on paid tools
-
-```
-Authorization: Bearer <token>
-```
-
-## Docs
-
-- Full docs: https://docs.flashpoint.ai/llms-full.txt
-- Quickstart: https://docs.flashpoint.ai/quickstart
-- Auth: https://docs.flashpoint.ai/authentication
-- API reference: https://docs.flashpoint.ai/api-reference
-- MCP capabilities: https://docs.flashpoint.ai/mcp-capabilities
+MCP tools: `tool_survey`, `panel`, `demographics`, `presentation`, `chat`, `payment_confirmation`. Wallet agents pay USDC on Base via x402; confirm gates need `"confirm"` + same `conversation_id`.

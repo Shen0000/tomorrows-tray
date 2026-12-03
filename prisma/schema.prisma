@@ -1,0 +1,63 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Shop {
+  id               String     @id @default(cuid())
+  name             String
+  zipCode          String
+  menuItems        String
+  activeSurveyId   String?
+  syntheticPanelId String?
+  createdAt        DateTime   @default(now())
+  wasteLogs        WasteLog[]
+  campaigns        Campaign[]
+}
+
+model WasteLog {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id])
+  itemName  String
+  status    String
+  quantity  Int
+  timeNoted DateTime
+  createdAt DateTime @default(now())
+}
+
+model Campaign {
+  id              String       @id @default(cuid())
+  shopId          String
+  shop            Shop         @relation(fields: [shopId], references: [id])
+  surveyId        String
+  publicLinkUrl   String
+  rewardOfferText String
+  maxRedemptions  Int
+  conversationId  String?
+  status          String
+  createdAt       DateTime     @default(now())
+  redemptions     Redemption[]
+}
+
+model Redemption {
+  id                   String   @id @default(cuid())
+  campaignId           String
+  campaign             Campaign @relation(fields: [campaignId], references: [id])
+  flashpointResponseId String   @unique
+  promoCode            String
+  redeemed             Boolean  @default(false)
+  createdAt            DateTime @default(now())
+}
+
+model AnalyticsSnapshot {
+  id         String   @id @default(cuid())
+  surveyId   String
+  sourceType String
+  rawJson    String
+  syncedAt   DateTime @default(now())
+}

@@ -10,6 +10,7 @@ import {
 } from "@x402/fetch";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { log } from "./log";
 
 const AUTH_BASE = "https://api.flashpoint.ai";
 const MCP_URL = "https://api.flashpoint.ai/mcp";
@@ -304,6 +305,11 @@ export class FlashpointMCPClient {
     this.maxBudgetUsdc = opts.maxBudgetUsdc;
     this.clientName = opts.clientName ?? "flashpoint-mcp-client";
     this.account = privateKeyToAccount(requirePrivateKey(opts.privateKey));
+    log.info("fp", "client created", {
+      clientName: this.clientName,
+      wallet: this.account.address,
+      maxBudgetUsdc: this.maxBudgetUsdc,
+    });
   }
 
   get address(): string {
@@ -320,6 +326,7 @@ export class FlashpointMCPClient {
   }
 
   async listTools(): Promise<AnthropicTool[]> {
+    log.info("fp", "tools/list starting");
     await this.ensureSession();
     const listed = await this.mcpRequest({
       method: "tools/list",
@@ -342,11 +349,13 @@ export class FlashpointMCPClient {
       }>;
     };
 
-    return (toolsResult.tools ?? []).map((t) => ({
+    const tools = (toolsResult.tools ?? []).map((t) => ({
       name: t.name,
       description: t.description ?? "",
       input_schema: t.input_schema ?? t.inputSchema ?? { type: "object", properties: {} },
     }));
+    log.info("fp", "tools/list ok", { count: tools.length });
+    return tools;
   }
 
   /**
@@ -358,6 +367,14 @@ export class FlashpointMCPClient {
     args: Record<string, unknown> = {},
   ): Promise<CallToolResult> {
     const estimated = estimateToolCostUsdc(name, args);
+    log.info("fp", "callTool start", {
+      tool: name,
+      estimatedUsdc: estimated,
+      spentUsdc: this.spentUsdc,
+      remainingUsdc: Number((this.maxBudgetUsdc - this.spentUsdc).toFixed(4)),
+      argsPreview: log.preview(args, 400),
+    });
+
     if (this.spentUsdc + estimated > this.maxBudgetUsdc + 1e-9) {
       const err = {
         error: "budget_exceeded",
@@ -367,6 +384,7 @@ export class FlashpointMCPClient {
         estimatedUsdc: estimated,
         tool: name,
       };
+      log.warn("fp", "budget_exceeded — refusing tool call", err);
       return {
         content: JSON.stringify(err),
         isError: true,
@@ -431,11 +449,22 @@ export class FlashpointMCPClient {
 
       const content =
         typeof payload === "string" ? payload : JSON.stringify(payload ?? call.rpc.result);
+      const conversationId =
+        findConversationId(payload) ?? findConversationId(call.rpc.result);
+
+      log.info("fp", "callTool done", {
+        tool: name,
+        isError: isWorkerError,
+        chargedUsdc: charged,
+        spentUsdc: this.spentUsdc,
+        conversationId,
+        preview: log.preview(content, 400),
+      });
 
       return {
         content,
         isError: isWorkerError,
-        conversationId: findConversationId(payload) ?? findConversationId(call.rpc.result),
+        conversationId,
         chargedUsdc: charged,
       };
     } catch (err) {
@@ -452,6 +481,7 @@ export class FlashpointMCPClient {
     estimated: number,
     message: string,
   ): CallToolResult {
+    log.error("fp", "callTool failed", { tool: name, estimated, message });
     this.calls.push({
       name,
       estimatedUsdc: estimated,
@@ -512,8 +542,14 @@ export class FlashpointMCPClient {
 
   private async ensureSession(): Promise<void> {
     await this.ensureJwt();
-    if (this.sessionReady) return;
+    if (this.sessionReady) {
+      log.debug("fp", "MCP session already ready", {
+        sessionId: this.sessionId ? `${this.sessionId.slice(0, 8)}…` : null,
+      });
+      return;
+    }
 
+    log.info("fp", "MCP initialize starting");
     const init = await this.mcpRequest({
       method: "initialize",
       params: {
@@ -551,13 +587,21 @@ export class FlashpointMCPClient {
     }
 
     this.sessionReady = true;
+    log.info("fp", "MCP session ready", {
+      protocolVersion: this.protocolVersion,
+      sessionId: this.sessionId ? `${this.sessionId.slice(0, 8)}…` : null,
+    });
   }
 
   private async ensureJwt(): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
     if (this.jwt && this.jwt.expSec - JWT_REFRESH_SKEW_SEC > now) {
+      log.debug("fp", "wallet JWT cache hit", {
+        expiresInSec: this.jwt.expSec - now,
+      });
       return this.jwt.token;
     }
+    log.info("fp", "minting wallet JWT");
     const token = await this.mintWalletJwt();
     const payload = decodeJwtPayload(token);
     const expSec =
@@ -566,6 +610,10 @@ export class FlashpointMCPClient {
     // New JWT may require a fresh MCP session.
     this.sessionReady = false;
     this.sessionId = null;
+    log.info("fp", "wallet JWT minted", {
+      expiresInSec: expSec - now,
+      // never log the token itself
+    });
     return token;
   }
 
@@ -625,6 +673,42 @@ export class FlashpointMCPClient {
       );
     }
     return token;
+  }
+
+  /**
+   * Authenticated REST GET against api.flashpoint.ai (same wallet JWT as MCP).
+   * Prefer this for deterministic analytics sync over narrated tool_survey output.
+   */
+  async restGet(path: string): Promise<{
+    ok: boolean;
+    status: number;
+    json: unknown;
+    text: string;
+  }> {
+    const bearer = await this.ensureJwt();
+    const url = path.startsWith("http")
+      ? path
+      : `${AUTH_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+    log.info("fp", "REST GET", { path: url.replace(AUTH_BASE, "") });
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${bearer}`,
+      },
+    });
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    log.info("fp", "REST GET done", {
+      status: res.status,
+      preview: log.preview(text, 300),
+    });
+    return { ok: res.ok, status: res.status, json, text };
   }
 
   private async mcpRequest(opts: {

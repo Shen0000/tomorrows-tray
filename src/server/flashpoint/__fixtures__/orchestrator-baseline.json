@@ -1,0 +1,6 @@
+{
+  "output": "Synthetic baseline complete.\npanel_id: panel_synth_demo_001\nsurvey_id: surv_pulse_demo_001\nFrequencies: {\"question\":\"Would you buy a late-day pastry deal?\",\"buckets\":[{\"label\":\"Yes\",\"count\":18},{\"label\":\"Maybe\",\"count\":8},{\"label\":\"No\",\"count\":4}]}\n",
+  "spentUsdc": 0.65,
+  "budgetUsdc": 0.7,
+  "stepsUsed": 4
+}

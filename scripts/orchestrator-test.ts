@@ -5,7 +5,7 @@
  * Run: npm run orchestrator_test
  */
 import { config as loadEnv } from "dotenv";
-import { runFlashpointOrchestrator } from "../src/lib/orchestrator.js";
+import { runFlashpointOrchestrator } from "../src/lib/orchestrator";
 
 loadEnv();
 

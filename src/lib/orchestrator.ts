@@ -12,18 +12,174 @@ import type {
 import {
   FlashpointMCPClient,
   type AnthropicTool,
-} from "./flashpointClient.js";
+} from "./flashpointClient";
+import { log } from "./log";
 
 export const ORCHESTRATOR_MODEL = "claude-sonnet-5-5";
 
 const FLASHPOINT_POLICY_APPENDIX = `
 ## Flashpoint MCP operating rules
 - You have Flashpoint tools loaded dynamically from the MCP server. Prefer direct tools over \`chat\`.
-- ALL survey work (design, quotas, SurveyCheck, publish, paid recruitment, analysis, exports) must go through a single \`tool_survey\` brief when possible — batch steps to minimize x402 spend.
-- Destructive / paid actions (publish, delete, email send, paid panel) are gated: when the tool asks for confirmation, reply with brief \`"confirm"\` (or the requested confirm text) on the SAME \`conversation_id\`.
-- When a prior tool result includes \`conversation_id\`, pass it on follow-up \`tool_survey\` / \`panel\` / \`chat\` calls that continue that thread.
+- ALL survey work goes through \`tool_survey\` (never \`chat\`). The surveys agent chains internal tools itself — one brief can design + SurveyCheck + publish. Do NOT split that into multiple paid \`tool_survey\` calls.
+- Say "just build it / skip the plan" so the agent does not open a plan-approval card (that wastes a confirm round).
+- Destructive actions (publish, delete, email, paid sample) are gated: Flashpoint asks for confirmation, then a follow-up on the SAME \`conversation_id\` with brief \`"confirm"\` executes it. This orchestrator auto-sends those confirms when a gate is detected — do not redesign after a confirm card.
+- When a prior tool result includes \`conversation_id\`, pass it on follow-up threaded tools.
 - If a tool returns a budget_exceeded or payment error, summarize what was completed and stop requesting more paid tools.
 `.trim();
+
+const CONFIRMABLE_TOOLS = new Set([
+  "tool_survey",
+  "surveys_agent",
+  "panel",
+  "chat",
+]);
+
+/** Detect Flashpoint confirm / approval gates in tool output. */
+export function needsFlashpointConfirm(content: string): boolean {
+  if (!content) return false;
+  // Already done — do not confirm again.
+  if (
+    /\b(published|is now (live|active)|status["']?\s*:\s*["']?active|publish(ed)? successfully)\b/i.test(
+      content,
+    ) &&
+    !/\b(please confirm|awaiting (your )?confirm|confirmation (needed|required)|approval_needed|confirm to (proceed|publish))\b/i.test(
+      content,
+    )
+  ) {
+    return false;
+  }
+  return (
+    /\b(approval_needed|please confirm|confirm to (proceed|publish|continue)|awaiting (your )?confirm|reply (with )?["']?confirm|type ["']?confirm|confirmation (needed|required|gated)|ready to publish.*confirm)\b/i.test(
+      content,
+    ) || /\bconfirm\b/i.test(content) && /\b(publish|destructive|proceed)\b/i.test(content)
+  );
+}
+
+function extractSurveyIdFromText(text: string): string | null {
+  const m =
+    text.match(/"survey_id"\s*:\s*"([^"]+)"/i) ||
+    text.match(/survey_id["\s:=]+([a-zA-Z0-9_-]{8,})/i);
+  return m?.[1] ?? null;
+}
+
+/**
+ * Docs: build+check+publish is one brief; publish still needs an explicit
+ * confirm on the same conversation_id. Auto-drain those gates so Claude does
+ * not spend extra turns (and USDC) redesigning.
+ */
+async function drainConfirmGates(opts: {
+  fpClient: FlashpointMCPClient;
+  toolName: string;
+  content: string;
+  conversationId: string | null;
+  surveyId?: string | null;
+  onStepLog?: RunFlashpointOrchestratorOptions["onStepLog"];
+  step: number;
+  maxConfirms?: number;
+}): Promise<{ content: string; conversationId: string | null; chargedUsdc: number }> {
+  if (!CONFIRMABLE_TOOLS.has(opts.toolName) || !opts.conversationId) {
+    return { content: opts.content, conversationId: opts.conversationId, chargedUsdc: 0 };
+  }
+
+  let content = opts.content;
+  let latest = opts.content;
+  let conversationId: string | null = opts.conversationId;
+  let chargedUsdc = 0;
+  let surveyId = opts.surveyId ?? extractSurveyIdFromText(content);
+  const maxConfirms = opts.maxConfirms ?? 2;
+
+  for (let i = 0; i < maxConfirms; i++) {
+    if (!needsFlashpointConfirm(latest)) {
+      log.info("orch", "auto-confirm: no gate detected", {
+        tool: opts.toolName,
+        attempt: i,
+      });
+      break;
+    }
+
+    log.info("orch", "auto-confirm: gate detected — sending confirm", {
+      tool: opts.toolName,
+      attempt: i + 1,
+      maxConfirms,
+      conversationId,
+      surveyId,
+      latestPreview: log.preview(latest, 240),
+    });
+
+    const confirmInput: Record<string, unknown> = {
+      brief: "confirm",
+      conversation_id: conversationId,
+    };
+    if (surveyId) confirmInput.survey_id = surveyId;
+
+    // panel recruit uses `request` in some shapes; brief is correct for tool_survey.
+    if (opts.toolName === "panel") {
+      confirmInput.action = "recruit";
+      confirmInput.request = "confirm";
+    }
+
+    const confirmResult = await opts.fpClient.callTool(opts.toolName, confirmInput);
+    chargedUsdc += confirmResult.chargedUsdc;
+    if (confirmResult.conversationId) {
+      conversationId = confirmResult.conversationId;
+    }
+    const nextSurvey = extractSurveyIdFromText(confirmResult.content);
+    if (nextSurvey) surveyId = nextSurvey;
+
+    opts.onStepLog?.({
+      step: opts.step,
+      kind: "tool_result",
+      toolName: opts.toolName,
+      toolInput: confirmInput,
+      isError: confirmResult.isError,
+      conversationId,
+      chargedUsdc: confirmResult.chargedUsdc,
+      textPreview: `[auto-confirm ${i + 1}] ${confirmResult.content.slice(0, 360)}`,
+    });
+
+    latest = confirmResult.content;
+    content = `${content}\n\n--- auto-confirm ${i + 1} ---\n${confirmResult.content}`;
+
+    log.info("orch", "auto-confirm: result", {
+      attempt: i + 1,
+      isError: confirmResult.isError,
+      chargedUsdc: confirmResult.chargedUsdc,
+      conversationId,
+      preview: log.preview(confirmResult.content, 300),
+    });
+
+    if (confirmResult.isError) break;
+  }
+
+  return { content, conversationId, chargedUsdc };
+}
+
+function defaultStepLog(step: OrchestratorStepLog): void {
+  if (step.kind === "assistant") {
+    log.info("orch", `step ${step.step} assistant`, {
+      stopReason: step.stopReason,
+      preview: step.textPreview,
+    });
+    return;
+  }
+  if (step.kind === "tool_result") {
+    log.info("orch", `step ${step.step} tool_result`, {
+      tool: step.toolName,
+      isError: step.isError,
+      chargedUsdc: step.chargedUsdc,
+      conversationId: step.conversationId,
+      input: step.toolInput
+        ? log.preview(step.toolInput, 400)
+        : undefined,
+      preview: step.textPreview,
+    });
+    return;
+  }
+  log.info("orch", `step ${step.step} end`, {
+    stopReason: step.stopReason,
+    preview: step.textPreview,
+  });
+}
 
 export type OrchestratorStepLog = {
   step: number;
@@ -81,6 +237,18 @@ export async function runFlashpointOrchestrator(
     );
   }
 
+  const onStepLog = (step: OrchestratorStepLog) => {
+    defaultStepLog(step);
+    opts.onStepLog?.(step);
+  };
+
+  log.info("orch", "start", {
+    model: ORCHESTRATOR_MODEL,
+    maxBudgetUsdc: opts.maxBudgetUsdc,
+    maxSteps: opts.maxSteps,
+    goalPreview: log.preview(opts.userGoal, 280),
+  });
+
   const fpClient = new FlashpointMCPClient({
     maxBudgetUsdc: opts.maxBudgetUsdc,
     privateKey: opts.walletPrivateKey,
@@ -89,6 +257,11 @@ export async function runFlashpointOrchestrator(
 
   const anthropic = new Anthropic({ apiKey });
   const tools: AnthropicTool[] = await fpClient.listTools();
+  log.info("orch", "tools listed", {
+    count: tools.length,
+    names: tools.map((t) => t.name),
+    wallet: fpClient.address,
+  });
 
   const system = `${opts.systemPrompt.trim()}\n\n${FLASHPOINT_POLICY_APPENDIX}`;
   const messages: MessageParam[] = [
@@ -101,6 +274,11 @@ export async function runFlashpointOrchestrator(
 
   while (stepsUsed < opts.maxSteps) {
     stepsUsed += 1;
+    log.info("orch", `claude turn ${stepsUsed}/${opts.maxSteps}`, {
+      spentUsdc: fpClient.getSpendSummary().spentUsdc,
+      remainingUsdc: fpClient.getSpendSummary().remainingUsdc,
+      conversationId: lastConversationId,
+    });
 
     const response = await anthropic.messages.create({
       model: ORCHESTRATOR_MODEL,
@@ -114,7 +292,7 @@ export async function runFlashpointOrchestrator(
       messages,
     });
 
-    opts.onStepLog?.({
+    onStepLog({
       step: stepsUsed,
       kind: "assistant",
       stopReason: response.stop_reason,
@@ -128,7 +306,7 @@ export async function runFlashpointOrchestrator(
 
     if (response.stop_reason === "end_turn" || response.stop_reason === "stop_sequence") {
       finalOutput = textFromContent(response.content);
-      opts.onStepLog?.({
+      onStepLog({
         step: stepsUsed,
         kind: "end",
         stopReason: response.stop_reason,
@@ -143,7 +321,7 @@ export async function runFlashpointOrchestrator(
 
     if (toolUses.length === 0) {
       finalOutput = textFromContent(response.content);
-      opts.onStepLog?.({
+      onStepLog({
         step: stepsUsed,
         kind: "end",
         stopReason: response.stop_reason,
@@ -151,6 +329,10 @@ export async function runFlashpointOrchestrator(
       });
       break;
     }
+
+    log.info("orch", `claude requested ${toolUses.length} tool call(s)`, {
+      tools: toolUses.map((t) => t.name),
+    });
 
     const toolResults: ToolResultBlockParam[] = [];
 
@@ -175,16 +357,25 @@ export async function runFlashpointOrchestrator(
                 ? input.request
                 : "";
         if (/confirm/i.test(brief) || Object.keys(input).length === 0) {
+          log.info("orch", "injecting conversation_id into confirm call", {
+            tool: toolUse.name,
+            conversationId: lastConversationId,
+          });
           input = { ...input, conversation_id: lastConversationId };
         }
       }
+
+      log.info("orch", "calling Flashpoint tool", {
+        tool: toolUse.name,
+        input: log.preview(input, 500),
+      });
 
       const result = await fpClient.callTool(toolUse.name, input);
       if (result.conversationId) {
         lastConversationId = result.conversationId;
       }
 
-      opts.onStepLog?.({
+      onStepLog({
         step: stepsUsed,
         kind: "tool_result",
         toolName: toolUse.name,
@@ -195,10 +386,34 @@ export async function runFlashpointOrchestrator(
         textPreview: result.content.slice(0, 400),
       });
 
+      // Efficient path per Flashpoint docs: one batched brief, then confirm(s)
+      // on the same conversation_id — drain gates here instead of extra Claude turns.
+      const drained = result.isError
+        ? {
+            content: result.content,
+            conversationId: lastConversationId,
+            chargedUsdc: 0,
+          }
+        : await drainConfirmGates({
+            fpClient,
+            toolName: toolUse.name,
+            content: result.content,
+            conversationId: lastConversationId,
+            surveyId:
+              (typeof input.survey_id === "string" && input.survey_id) ||
+              extractSurveyIdFromText(result.content),
+            onStepLog,
+            step: stepsUsed,
+          });
+
+      if (drained.conversationId) {
+        lastConversationId = drained.conversationId;
+      }
+
       toolResults.push({
         type: "tool_result",
         tool_use_id: toolUse.id,
-        content: result.content,
+        content: drained.content,
         is_error: result.isError || undefined,
       });
     }
@@ -226,7 +441,7 @@ export async function runFlashpointOrchestrator(
     });
     finalOutput = textFromContent(wrap.content) || "(No final text; step limit reached.)";
     stepsUsed += 1;
-    opts.onStepLog?.({
+    onStepLog({
       step: stepsUsed,
       kind: "end",
       stopReason: "max_steps",
@@ -235,6 +450,18 @@ export async function runFlashpointOrchestrator(
   }
 
   const summary = fpClient.getSpendSummary();
+  log.info("orch", "done", {
+    stepsUsed,
+    spentUsdc: summary.spentUsdc,
+    budgetUsdc: summary.budgetUsdc,
+    remainingUsdc: summary.remainingUsdc,
+    calls: summary.calls.map((c) => ({
+      name: c.name,
+      chargedUsdc: c.chargedUsdc,
+      success: c.success,
+    })),
+    outputPreview: log.preview(finalOutput, 400),
+  });
   return {
     output: finalOutput,
     spentUsdc: summary.spentUsdc,

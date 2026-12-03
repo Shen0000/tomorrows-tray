@@ -1,24 +1,62 @@
 {
-  "name": "flashpoint",
+  "name": "shelfpulse",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "db:push": "prisma db push",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:reset": "rm -f prisma/dev.db prisma/dev.db-journal prisma/dev.db-wal && prisma db push && tsx prisma/seed.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:live": "RUN_LIVE_FP=1 vitest run --config vitest.live.config.ts",
     "smoke": "tsx scripts/x402-smoke.ts",
     "orchestrator_test": "tsx scripts/orchestrator-test.ts",
     "viz": "npx --yes serve -l 4173 ."
   },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
+    "@prisma/client": "^6.19.0",
     "@x402/core": "2.33.0",
     "@x402/evm": "2.33.0",
     "@x402/fetch": "2.33.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "dotenv": "^16.4.7",
-    "viem": "^2.23.2"
+    "lucide-react": "^0.511.0",
+    "next": "^15.3.3",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "recharts": "^2.15.3",
+    "tailwind-merge": "^3.3.0",
+    "viem": "^2.23.2",
+    "zod": "^3.25.28"
   },
   "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@tailwindcss/postcss": "^4.1.7",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
     "@types/node": "^22.13.4",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.4.1",
+    "jsdom": "^26.1.0",
+    "postcss": "^8.5.3",
+    "prisma": "^6.19.0",
+    "tailwindcss": "^4.1.7",
     "tsx": "^4.19.3",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.4"
   }
 }
