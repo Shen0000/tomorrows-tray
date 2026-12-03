@@ -135,16 +135,12 @@ describe("API route handlers", () => {
   });
 
   it("claim and redeem routes are retired", async () => {
-    const unknown = await getClaim(
-      new Request("http://localhost/api/claim?response_id=resp_nope"),
-    );
+    const unknown = await getClaim();
     expect(unknown.status).toBe(410);
     const body = (await unknown.json()) as { code: string };
     expect(body.code).toBe("PROMOS_DISABLED");
 
-    const posted = await postClaim(
-      jsonRequest("http://localhost/api/claim", { response_id: "resp_nope" }),
-    );
+    const posted = await postClaim();
     expect(posted.status).toBe(410);
   });
 

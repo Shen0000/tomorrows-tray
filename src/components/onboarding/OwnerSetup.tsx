@@ -120,7 +120,7 @@ export function OwnerSetup({
       {hasShop ? (
         <section className="space-y-4">
           <h2 className="font-[family-name:var(--font-fraunces)] text-2xl">Business documents</h2>
-          <p className="text-sm text-ink-muted">Add a menu or operating procedure to guide research and prep notes. Accepted formats are .txt, .md, and .csv up to 256 KB.</p>
+          <p className="text-sm text-ink-muted">Add a menu or operating procedure to guide research and prep notes. Upload .txt, .md, .csv, or a PDF with selectable text, up to 256 KB. PDFs can be up to 20 pages.</p>
           <form onSubmit={uploadDocument} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="text-sm">Title (optional)
@@ -135,7 +135,7 @@ export function OwnerSetup({
               </label>
             </div>
             <label className="block text-sm">Document file
-              <input name="file" type="file" className={field} accept=".txt,.md,.csv" required />
+              <input name="file" type="file" className={field} accept=".txt,.md,.csv,.pdf" required />
             </label>
             <Button type="submit" disabled={uploading}>{uploading ? "Uploading…" : "Upload document"}</Button>
             {uploadFeedback ? <p role="status" className="text-sm">{uploadFeedback}</p> : null}

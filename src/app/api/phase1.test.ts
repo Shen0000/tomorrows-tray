@@ -7,9 +7,10 @@ import { POST as postRedeem } from "./redeem/route";
 import { POST as postClaim } from "./claim/route";
 import { upsertLiveCampaign } from "@/server/campaigns";
 import { loadDocumentExcerpts } from "@/server/documents";
+import { prisma } from "@/server/db";
 import { DEMO_SHOP_NAME, findOwnedShop, getDemoShop } from "@/server/shops";
 import { upsertAnalyticsSnapshot } from "@/server/analytics";
-import { MOCK_RESPONSE_ID, MOCK_SURVEY_ID } from "@/server/flashpoint/surveyData";
+import { MOCK_SURVEY_ID } from "@/server/flashpoint/surveyData";
 
 const { clerkAuth } = vi.hoisted(() => ({ clerkAuth: vi.fn() }));
 vi.mock("@clerk/nextjs/server", () => ({ auth: clerkAuth }));
@@ -24,6 +25,34 @@ function json(path: string, body: unknown) {
 
 function signIn(userId: string | null) {
   clerkAuth.mockResolvedValue({ userId });
+}
+
+function pdfFixture(content: string, pages = 1) {
+  // Use real PDF page streams and an ASCII cross-reference table for the upload tests.
+  const pageRefs = Array.from({ length: pages }, (_, index) => `${index + 5} 0 R`).join(" ");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${pages} /Kids [${pageRefs}] >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    ...Array.from({ length: pages }, () =>
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>"),
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, "0")} 00000 n \n`;
+  });
+  return pdf + `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.join("")}`
+    + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
+
+function postPdf(content: string, name = "menu.pdf") {
+  const form = new FormData();
+  form.set("kind", "MENU");
+  form.set("file", new File([content], name, { type: "application/pdf" }));
+  return uploadDocument(new Request("http://localhost/api/documents", { method: "POST", body: form }));
 }
 
 const profile = {
@@ -92,6 +121,50 @@ describe("Phase 1 owner access", () => {
     expect((await (await getDashboard()).json()).metrics.wasteToday).toBe(1);
   });
 
+  it("extracts PDF text into shop-scoped context and preserves the original upload", async () => {
+    signIn("user_pdf");
+    expect((await saveShop(json("shop", profile))).status).toBe(200);
+    const shop = (await findOwnedShop("user_pdf"))!;
+    const original = pdfFixture(
+      "BT /F1 12 Tf 14 TL 72 720 Td (Second bake starts at 2pm.) Tj T* (password=internal-secret) Tj ET",
+      2,
+    );
+
+    const response = await postPdf(original, "menu.PDF");
+    expect(response.status, JSON.stringify(await response.clone().json())).toBe(201);
+    const { document } = await response.json();
+    expect(document).toMatchObject({ fileName: "menu.PDF", title: "menu.PDF", kind: "MENU" });
+    expect(document).not.toHaveProperty("textContent");
+    const stored = await prisma.businessDocument.findUniqueOrThrow({ where: { id: document.id } });
+    expect(new TextDecoder().decode(stored.fileBytes)).toBe(original);
+    expect((stored.textContent.match(/Second bake starts at 2pm\./g) ?? [])).toHaveLength(2);
+    const [context] = await loadDocumentExcerpts(shop.id);
+    expect(context.excerpt).toContain("Second bake starts at 2pm.\n[redacted]");
+    expect(context.excerpt).not.toContain("internal-secret");
+  });
+
+  it("rejects unreadable, image-only, and oversized PDFs without saving a document", async () => {
+    signIn("user_pdf_rejected");
+    expect((await saveShop(json("shop", profile))).status).toBe(200);
+    const textBlock = "BT /F1 8 Tf 14 TL 72 720 Td\n" +
+      Array.from({ length: 45 }, () => `(${"Croissant ".repeat(8)}) Tj T*`).join("\n") + "\nET";
+    const cases = [
+      { input: "wrong file type", status: 400, message: "Choose a valid PDF file." },
+      { input: "%PDF-1.4\ninvalid", status: 400, message: "Could not read this PDF." },
+      { input: pdfFixture("q 20 0 0 20 72 720 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID ff0000> EI Q"), status: 400, message: "no selectable text" },
+      { input: pdfFixture("", 21), status: 413, message: "20 pages or fewer" },
+      { input: pdfFixture(textBlock, 20), status: 413, message: "60,000 characters or fewer" },
+      { input: "%PDF-1.4\n" + " ".repeat(256 * 1024), status: 413, message: "256 KB or smaller" },
+    ];
+    for (const { input, status, message } of cases) {
+      const response = await postPdf(input);
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(status);
+      expect(body.error).toContain(message);
+    }
+    expect((await (await listDocuments()).json()).documents).toEqual([]);
+  });
+
   it("adopts a legacy shop only for the configured Clerk account", async () => {
     const seed = await getDemoShop();
     vi.stubEnv("SHELFPULSE_LEGACY_OWNER_USER_ID", "user_migration_owner");
@@ -115,8 +188,8 @@ describe("Phase 1 owner access", () => {
       surveyId: MOCK_SURVEY_ID,
       publicLinkUrl: "https://flashpoint.ai/s/pulse",
     });
-    expect((await postClaim(json("claim", { response_id: MOCK_RESPONSE_ID }))).status).toBe(410);
-    expect((await postRedeem(json("redeem", { promoCode: "SP-DEADBEEF0001" }))).status).toBe(410);
+    expect((await postClaim()).status).toBe(410);
+    expect((await postRedeem()).status).toBe(410);
 
     signIn("user_other_cashier");
     await saveShop(json("shop", { ...profile, name: "Different Bakery" }));

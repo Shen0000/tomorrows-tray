@@ -1,0 +1,123 @@
+// Keep model definitions in sync with ../schema.prisma for local SQLite.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Shop {
+  id                     String              @id @default(cuid())
+  ownerUserId            String?             @unique
+  name                   String
+  zipCode                String
+  category               String?
+  timezone               String              @default("America/New_York")
+  menuItems              String
+  activeSurveyId         String?
+  syntheticPanelId       String?
+  syntheticSurveyId      String?
+  mailingEmails          String?
+  actionItemsJson        String?
+  actionItemsGeneratedAt DateTime?
+  createdAt              DateTime            @default(now())
+  wasteLogs              WasteLog[]
+  campaigns              Campaign[]
+  documents              BusinessDocument[]
+  snapshots              AnalyticsSnapshot[]
+  researchJobs           ResearchJob[]
+}
+
+model WasteLog {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id])
+  itemName  String
+  status    String
+  quantity  Int
+  timeNoted DateTime
+  createdAt DateTime @default(now())
+}
+
+model Campaign {
+  id              String       @id @default(cuid())
+  shopId          String
+  shop            Shop         @relation(fields: [shopId], references: [id])
+  surveyId        String
+  publicLinkUrl   String
+  rewardOfferText String
+  maxRedemptions  Int
+  conversationId  String?
+  claimKey        String?      @unique
+  emailListId     String?
+  emailPanelId    String?
+  status          String
+  createdAt       DateTime     @default(now())
+  redemptions     Redemption[]
+}
+
+model Redemption {
+  id                   String    @id @default(cuid())
+  campaignId           String
+  campaign             Campaign  @relation(fields: [campaignId], references: [id])
+  flashpointResponseId String    @unique
+  promoCode            String
+  verifiedAt           DateTime?
+  redeemed             Boolean   @default(false)
+  createdAt            DateTime  @default(now())
+}
+
+model AnalyticsSnapshot {
+  shopId     String?
+  shop       Shop?    @relation(fields: [shopId], references: [id])
+  id         String   @id @default(cuid())
+  surveyId   String
+  sourceType String
+  rawJson    String
+  panelId    String?
+  syncedAt   DateTime @default(now())
+
+  @@index([shopId, surveyId, panelId])
+}
+
+model DemoBudget {
+  id             String @id
+  reservedMicros Int
+}
+
+model BusinessDocument {
+  id          String   @id @default(cuid())
+  shopId      String
+  shop        Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  title       String
+  kind        String
+  fileName    String
+  fileBytes   Bytes
+  textContent String
+  createdAt   DateTime @default(now())
+
+  @@index([shopId, createdAt])
+}
+
+model ResearchJob {
+  id             String    @id @default(cuid())
+  shopId         String
+  shop           Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  prompt         String
+  status         String
+  surveyId       String?
+  planJson       String
+  maxBudgetUsdc  Float     @default(0)
+  spentUsdc      Float     @default(0)
+  resultSummary  String?
+  resultJson     String?
+  flashpointJson String?
+  approvedAt     DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([shopId, createdAt, id])
+}

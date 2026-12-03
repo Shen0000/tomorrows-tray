@@ -3,7 +3,7 @@ import { log } from "@/lib/log";
 import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 import { syncAllShopSurveys } from "@/server/surveys";
 
-export const maxDuration = 800;
+export const maxDuration = 300;
 
 export async function POST() {
   try {

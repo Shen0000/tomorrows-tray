@@ -4,6 +4,8 @@ Demand intelligence for local food shops: **waste → Flashpoint QR/email survey
 
 Phase 2 adds open research with an explicit approval step and shop-scoped history. The dashboard is split into **Ops / Research / Insights** tabs. It builds on Clerk owner sign-in and private shop documents. See the [project spec](PROJECT_SPEC.md) for the roadmap.
 
+For the hosted demo, follow the [Vercel and Neon setup guide](DEPLOY_VERCEL.md).
+
 ## Run Tomorrow's Tray
 
 1. Copy `.env.example` to `.env`. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` to your Clerk application's keys. Open research and local action items use SQLite and need no Flashpoint credentials (Anthropic is optional for richer action items / waste parsing).
@@ -11,7 +13,7 @@ Phase 2 adds open research with an explicit approval step and shop-scoped histor
 3. Run `npm run dev` and open [the home page](http://localhost:3000/). Sign in, save your shop name, ZIP, business type, time zone, and menu, then upload any SOP or menu documents in **Shop settings**.
 4. Ask a question in **Open research** and choose saved evidence or a Flashpoint survey. Preview the quote, approve it, then reopen the result from **Research history**. Survey response sync lives under **Insights → Sync all responses**.
 
-The upload supports UTF-8 `.txt`, `.md`, and `.csv` files up to 256 KB and 60,000 characters. SQLite stores both the original file bytes and extracted text. Research uses bounded, redacted excerpts scoped to the signed-in owner's shop.
+The upload supports UTF-8 `.txt`, `.md`, and `.csv` files and PDFs with selectable text. Files can be up to 256 KB and 60,000 extracted characters. PDFs can be up to 20 pages. The PDF parser runs locally on the server and requires Node.js 22.13 or newer. For a scanned or password-protected PDF, upload a text export or an unlocked text-based PDF. SQLite stores both the original file bytes and extracted text. Research uses bounded, redacted excerpts scoped to the signed-in owner's shop.
 
 To link a Phase 0 seed shop to a specific account, set `TOMORROWS_TRAY_LEGACY_OWNER_USER_ID` (or legacy `SHELFPULSE_LEGACY_OWNER_USER_ID`) to that account's Clerk user ID before its first profile save. The configured user adopts the existing shop and its linked records. Other accounts start with their own shop.
 
