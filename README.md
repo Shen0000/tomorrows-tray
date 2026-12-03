@@ -1,6 +1,6 @@
 # Tomorrow's Tray
 
-Test
+Test 2
 
 Demand intelligence for local food shops: **waste → Flashpoint QR/email surveys → owner action items → tomorrow's prep**.
 
