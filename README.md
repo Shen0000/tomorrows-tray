@@ -1,6 +1,6 @@
 # Tomorrow’s Tray
 
-**Bake what sells. Waste less.** Tomorrow’s Tray helps independent bakeries and cafés decide what to make tomorrow. Owners log what sold out and what was left over, ask customers what they would buy, and use both signals to make better prep decisions.
+**Know what to make before you bake.** Tomorrow’s Tray helps independent bakeries and cafés decide what to make tomorrow. Owners log what sold out and what was left over, ask customers what they would buy, and use both signals to make better prep decisions.
 
 [Quick demo](#quick-demo) · [Visual architecture](#visual-architecture) · [Tech stack](#tech-stack) · [Run locally](#run-locally)
 
