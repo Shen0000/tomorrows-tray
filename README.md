@@ -4,7 +4,7 @@ Demand intelligence for local food shops: **waste → Flashpoint QR/email survey
 
 Phase 2 adds open research with an explicit approval step and shop-scoped history. The dashboard is split into **Ops / Research / Insights** tabs. It builds on Clerk owner sign-in and private shop documents. See the [project spec](PROJECT_SPEC.md) for the roadmap.
 
-For the hosted demo, follow the [Vercel and Neon setup guide](DEPLOY_VERCEL.md).
+For the hosted demo, follow the [Vercel and Prisma Postgres setup guide](DEPLOY_VERCEL.md).
 
 ## Run Tomorrow's Tray
 

@@ -1,29 +1,29 @@
-# Deploy the judging app with Vercel and Neon
+# Deploy the judging app with Prisma Postgres on Vercel
 
 The `deploy/vercel` branch uses PostgreSQL for its Vercel build. In either checkout, `npm run dev`, `npm test`, and `npm run build` still use the SQLite schema. To return to SQLite in a checkout where you ran the Vercel build, run `npx prisma generate --schema prisma/schema.prisma` before starting Next.js.
 
-## 1. Create the Neon database
+## 1. Connect Prisma Postgres in Vercel
 
-1. Open the [Neon Console](https://console.neon.tech/) and create a Free project such as `tomorrows-tray-demo`. Choose an East US region if one is available near your Vercel functions.
-2. Open **Connect**. Keep the default branch, database, and owner role selected. Choose a connection string display that starts with `postgresql://`; copy the URL itself, including its query parameters.
-3. With **Connection pooling** on, copy the URL for `DATABASE_URL`. Its hostname contains `-pooler`. Turn pooling off and copy the second URL for `DIRECT_URL`. Both URLs point to the same database. Prisma uses the direct URL to apply migrations and the pooled URL to serve requests.
+1. In the Vercel project, open **Storage** and select **Prisma Postgres**. Create a Free database, or open the one you already created, and connect it to the project's **Production** environment for judging.
+2. Under **Settings → Environment Variables**, check that the integration added `DATABASE_URL` and `DATABASE_URL_POOLED` for Production. Prisma CLI uses the direct `DATABASE_URL`. App requests prefer `DATABASE_URL_POOLED` and fall back to the direct URL if the pool URL is absent.
+3. If you entered credentials for another database earlier, remove those project variables before connecting the integration. The integration manages its own variables.
 
-See [Neon’s connection guide](https://neon.com/docs/connect/connect-from-any-app) for the Connect dialog.
+See [Prisma's Vercel Marketplace guide](https://www.prisma.io/docs/guides/postgres/vercel) for the connection settings.
 
 ## 2. Create the tables once
 
-From the `deploy/vercel` checkout, install dependencies with `npm ci` if needed. Use Node 24. Run this in zsh or Bash, then paste the unpooled URL and press Enter. The shell reads the URL without echoing it and makes it available only to the migration command.
+From the `deploy/vercel` checkout, install dependencies with `npm ci` if needed. Use Node 24. In the database's connection settings, copy the direct PostgreSQL URL from the Prisma Postgres resource connected to Production. Its host is `db.prisma.io`. Run this in zsh or Bash, then paste the URL and press Enter. The shell reads the URL without echoing it and makes it available only to the migration command.
 
 ```sh
 (
-  printf 'Paste the Neon direct URL, then press Enter: '
-  IFS= read -r -s NEON_DIRECT_URL
+  printf 'Paste the Prisma Postgres direct URL, then press Enter: '
+  IFS= read -r -s PRISMA_DIRECT_DATABASE_URL
   printf '\n'
-  DATABASE_URL="$NEON_DIRECT_URL" DIRECT_URL="$NEON_DIRECT_URL" npm run db:migrate:vercel
+  DATABASE_URL="$PRISMA_DIRECT_DATABASE_URL" npm run db:migrate:vercel
 )
 ```
 
-Prisma should report that it applied `20261203000000_init`. A second run reports that there are no pending migrations. You can confirm that `Shop`, `BusinessDocument`, and `ResearchJob` appear under **Tables** in Neon. The migration creates an empty database for onboarding and demo data. Your local SQLite history stays in its own database.
+Prisma should report that it applied `20261203000000_init`. A second run reports that there are no pending migrations. The tables include `Shop`, `BusinessDocument`, and `ResearchJob`. The migration creates an empty database for onboarding and demo data. Your local SQLite history stays in its own database.
 
 ## 3. Deploy from Vercel
 
@@ -33,8 +33,6 @@ Add these variables to the environment you deploy to. Use **Production** for the
 
 | Variable | Value |
 | --- | --- |
-| `DATABASE_URL` | Pooled Neon URL |
-| `DIRECT_URL` | Unpooled Neon URL |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Your Clerk development instance’s `pk_test_…` key |
 | `CLERK_SECRET_KEY` | The same instance’s `sk_test_…` key |
 | `APP_ORIGIN` | Your hosted URL, such as `https://tomorrows-tray.vercel.app` |
