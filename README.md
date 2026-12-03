@@ -1,106 +1,105 @@
-# Tomorrow's Tray
+# Tomorrow’s Tray
 
-Test 5
+**Bake what sells. Waste less.** Tomorrow’s Tray helps independent bakeries and cafés decide what to make tomorrow. Owners log what sold out and what was left over, ask customers what they would buy, and use both signals to make better prep decisions.
 
-Demand intelligence for local food shops: **waste → Flashpoint QR/email surveys → owner action items → tomorrow's prep**.
+[Quick demo](#quick-demo) · [Visual architecture](#visual-architecture) · [Tech stack](#tech-stack) · [Run locally](#run-locally)
 
-Phase 2 adds open research with an explicit approval step and shop-scoped history. The dashboard is split into **Ops / Research / Insights** tabs. It builds on Clerk owner sign-in and private shop documents. See the [project spec](PROJECT_SPEC.md) for the roadmap.
+## Quick demo
 
-For the hosted demo, follow the [Vercel and Prisma Postgres setup guide](DEPLOY_VERCEL.md).
-
-## Run Tomorrow's Tray
-
-1. Copy `.env.example` to `.env`. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` to your Clerk application's keys. Open research and local action items use SQLite and need no Flashpoint credentials (Anthropic is optional for richer action items / waste parsing).
-2. Run `npm install`. For a fresh or Phase 1 SQLite database, run `npm run db:push` to create the Phase 2 tables. For an older Phase 0 database, back it up and run `npm run db:upgrade-phase1` first.
-3. Run `npm run dev` and open [the home page](http://localhost:3000/). Sign in, save your shop name, ZIP, business type, time zone, and menu, then upload any SOP or menu documents in **Shop settings**.
-4. Ask a question in **Open research** and choose saved evidence or a Flashpoint survey. Preview the quote, approve it, then reopen the result from **Research history**. Survey response sync lives under **Insights → Sync all responses**.
-
-The upload supports UTF-8 `.txt`, `.md`, and `.csv` files and PDFs with selectable text. Files can be up to 256 KB and 60,000 extracted characters. PDFs can be up to 20 pages. The PDF parser runs locally on the server and requires Node.js 22.13 or newer. For a scanned or password-protected PDF, upload a text export or an unlocked text-based PDF. SQLite stores both the original file bytes and extracted text. Research uses bounded, redacted excerpts scoped to the signed-in owner's shop.
-
-To link a Phase 0 seed shop to a specific account, set `TOMORROWS_TRAY_LEGACY_OWNER_USER_ID` (or legacy `SHELFPULSE_LEGACY_OWNER_USER_ID`) to that account's Clerk user ID before its first profile save. The configured user adopts the existing shop and its linked records. Other accounts start with their own shop.
-
-## Run the seeded demo
-
-Set both `TOMORROWS_TRAY_DEMO_MODE=1` (or `SHELFPULSE_DEMO_MODE=1`) and `MOCK_FLASHPOINT=1`, run `npm run db:push` and `npm run db:seed`, then start Next.js. Use this mode locally. With only `MOCK_FLASHPOINT=1`, Clerk stays enabled and Flashpoint calls use fixtures.
-
-## Research costs
-
-Open research offers two methods:
-
-- **Analyze saved evidence** is $0. A plan captures relevant recent waste, SOP excerpts, and saved QR / email-list results. On approval, Tomorrow's Tray analyzes that evidence locally and drafts customer questions.
-- **Flashpoint survey** uses the Flashpoint wallet plus the Claude orchestrator (same path as pulse). The approved cap is 2.50 USDC for design, SurveyCheck/QA, publish confirms, and optional Claude follow-ups. The app shows the public link and QR on that job. Share the link at the counter or send it via Flashpoint first-party email lists after picking the survey from history. An interrupted run can resume publishing the saved survey after approval.
-
-**Insights → Sync all responses** pulls public-link frequencies for every shop survey via MCP wallet `tool_survey` (~$0.50 per survey when live). There is no Surveys REST analytics path and no late-day promo claim flow.
-
-Wallet-funded dashboard actions reserve their cap against the persistent `DEMO_MAX_USDC` limit (default $10). Live pulse and first-party email sends use `tool_survey` (~$0.50/call); email invites have **no per-recipient USDC charge**, but Flashpoint enforces a weekly invite cap (default 100/team). Set `TOMORROWS_TRAY_ENABLE_PAID_RESEARCH=0` (or `SHELFPULSE_ENABLE_PAID_RESEARCH=0`) to keep the app in local mode. Mock fixtures use $0.
-
-Flashpoint’s efficient survey path is **one** `tool_survey` brief (design + SurveyCheck + publish intent) then **`confirm`** on the same `conversation_id` (~$0.50 + ~$0.50). The orchestrator auto-drains **publish** confirms only — email/send gates always require an explicit owner Approve send. Incomplete publishes save as `DRAFT`; clicking pulse again finishes confirms.
-
-### Env (server-only)
-
-| Variable | Purpose |
+| Screen | What to try |
 | --- | --- |
-| `WALLET_PRIVATE_KEY` | EVM key for Flashpoint wallet JWT + x402 |
-| `FLASHPOINT_SURVEYS_BEARER_TOKEN` | Optional provider-issued bearer (publish checks only; analytics sync is MCP) |
-| `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Claude orchestrator, waste parse, action items |
-| `DATABASE_URL` | Prisma SQLite, e.g. `file:./dev.db` |
-| `APP_ORIGIN` | Public app origin for links |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk public and server credentials for owner sign-in |
-| `TOMORROWS_TRAY_LEGACY_OWNER_USER_ID` / `SHELFPULSE_LEGACY_OWNER_USER_ID` | Optional Clerk user ID allowed to adopt the Phase 0 seed shop |
-| `TOMORROWS_TRAY_DEMO_MODE=1` / `SHELFPULSE_DEMO_MODE=1` | Use the seeded shop when mock Flashpoint is also enabled |
-| `TOMORROWS_TRAY_ENABLE_PAID_RESEARCH=0` / `SHELFPULSE_ENABLE_PAID_RESEARCH=0` | Optional switch to disable live metered actions |
-| `DEMO_MAX_USDC` | Aggregate Flashpoint budget for this SQLite database |
-| `MOCK_FLASHPOINT=1` | Fixture research and mock survey data |
-| `RUN_LIVE_FP=1` | Opt-in live Vitest suite |
+| **Overview** | Log a sellout or leftover in Quick Log. Try “Sold out of croissants, 3 matcha lattes left” in the plain-language form. Today’s logs and recent history support editing and deletion. |
+| **Research** | Ask “Should we bake a second batch of croissants?” Preview and approve a $0 plan using saved shop evidence, or choose a Flashpoint survey. The Pulse survey is a shortcut to a counter QR. An owner can also prepare and approve an email invite to their own list. |
+| **Insights** | Select **Sync all responses**, expand a survey to see counts by answer, and review the numbered action items for tomorrow’s prep. |
 
-Never put wallet or Anthropic keys in `NEXT_PUBLIC_*`.
+In **Shop settings**, owners manage their profile, menu, ZIP code, and time zone. They can upload a menu or operating procedure as TXT, Markdown, CSV, or a PDF with selectable text. Uploads are capped at 256 KB and 60,000 extracted characters. PDFs are limited to 20 pages.
 
-## Scripts
+The seeded local demo uses sample Flashpoint results and simulates email sends. The [Vercel setup guide](DEPLOY_VERCEL.md) also uses fixtures for judging, with real Clerk sign-in and hosted persistence.
 
-| Script | What |
-| --- | --- |
-| `npm run dev` | Next.js App Router |
-| `npm run build` / `start` | Production |
-| `npm run db:push` / `db:seed` / `db:reset` | Prisma SQLite |
-| `npm test` | Vitest unit + API + RTL (mocked Flashpoint, no USDC) |
-| `npm run test:e2e` | Playwright with an isolated seeded SQLite database and mocked Flashpoint. Run `npx playwright install chromium` first. |
-| `npm run test:live` | Opt-in live Flashpoint Vitest (`RUN_LIVE_FP=1`) |
-| `npm run smoke` | Live wallet JWT + paid `demographics` (~$0.05) |
-| `npm run orchestrator_test` | Live Claude ↔ MCP tool loop |
+## Visual architecture
 
-## Demo script
+### Owner access and shop data
 
-1. Seed shop → **Ops** tab: log waste (quick log and/or plain-language chat).
-2. **Research** tab: **Generate pulse survey** → show QR modal; pick that survey in **Email list**, paste addresses, and **Approve send**.
-3. **Insights** tab: action items + **Survey history**; click **Sync all responses**.
-4. Ask a follow-up in **Open research**, approve a Flashpoint survey, and open its result from history (sync still lives under Insights).
-
-## Architecture
-
-```
-Owner (Clerk) → landing / onboarding / shop-scoped dashboard
-  → Route Handlers
-      → Survey history + MCP sync-all: src/server/surveys.ts
-      → Open research: src/server/research/* → Prisma / SQLite, Flashpoint MCP + x402
-      → Fixed copilot actions: src/server/copilot/* → Flashpoint MCP + x402 + Anthropic
+```mermaid
+flowchart TB
+    accTitle: Owner access and shop data
+    accDescr: The React dashboard uses a Clerk session to access the Next.js server. Next.js uses Prisma for shop data and PDF.js for text extraction.
+    Owner["Shop owner"] --> UI["React dashboard<br/>Tailwind CSS and QR rendering"]
+    UI <--> App["Next.js on Node.js<br/>Vercel or localhost"]
+    UI --> Clerk["Clerk sign-in"]
+    Clerk -->|"Owner session"| App
+    App <-->|"Shop records"| Data["Prisma<br/>SQLite locally<br/>Postgres on Vercel"]
+    App -->|"Text extraction"| PDF["PDF.js"]
 ```
 
-Tests inject doubles via `setResearchRunner`. CI default never spends USDC.
+Next.js route handlers validate requests and use the Clerk session to resolve the owner’s shop before reading or writing its records. PDF extraction runs on the server. Prisma stores the original documents and extracted text, and research uses bounded, redacted excerpts where applicable.
 
-## Core libs (server-side)
+### Live survey services
 
-- [`src/lib/flashpointClient.ts`](src/lib/flashpointClient.ts) — wallet JWT, MCP, x402, `maxBudgetUsdc`
-- [`src/lib/orchestrator.ts`](src/lib/orchestrator.ts) — Claude (`claude-sonnet-5-5`) tool loop
+```mermaid
+flowchart TB
+    accTitle: Live survey services
+    accDescr: Next.js coordinates Claude and Flashpoint. The server wallet authorizes charges, and shoppers answer on Flashpoint.
+    Claude["Anthropic Claude"] <-->|"Tool plans and outputs"| App["Next.js server"]
+    App <-->|"Survey calls and results"| FP["Flashpoint MCP"]
+    App --> Pay["viem wallet and x402<br/>USDC on Base"]
+    Pay -->|"Auth and payments"| FP
+    FP --> Survey["Public survey<br/>QR link or email invite"]
+    Survey <-->|"Views and answers"| Shopper["Shopper"]
+```
+
+The app executes Claude’s tool requests. The server wallet authenticates to Flashpoint and authorizes metered calls. Shoppers answer on Flashpoint, and the app saves synced response counts through Prisma.
+
+### From a shop question to customer evidence
+
+```mermaid
+flowchart TB
+    accTitle: Research from question to insights
+    accDescr: The owner approves either local analysis or a Flashpoint survey. Synced public-link responses become evidence for prep decisions.
+    Logs["Sellouts, leftovers<br/>and shop documents"] --> Plan["Open research<br/>previews a plan"]
+    Plan --> Approve["Owner approves"]
+    Approve -->|"Saved evidence"| Local["Local findings<br/>and survey draft"]
+    Approve -->|"Flashpoint"| Publish["Draft and confirm<br/>publication"]
+    Publish --> Share["Share QR or link<br/>Approve email separately"]
+    Share --> Answer["Customers respond"]
+    Answer --> Sync["Sync public-link responses"]
+    Sync --> Insights["Insights inform prep decisions"]
+```
+
+Live publishing uses Flashpoint’s Model Context Protocol (MCP) survey tool. The app confirms publication on the same conversation and checks for live status before offering the public survey link. If confirmation is interrupted, it can resume the saved survey. The public-link sync requests customer responses with synthetic and recruited panels excluded.
+
+## Tech stack
+
+| Technology | Contribution |
+| --- | --- |
+| **Next.js App Router, React, TypeScript** | Runs the landing page, shop setup, and owner dashboard alongside the server API. |
+| **Tailwind CSS, Lucide, qrcode.react** | Power the responsive interface, icons, and QR rendering for the Flashpoint public link. |
+| **Clerk and Zod** | Clerk handles owner identity and sessions. Zod validates inputs and structured results. |
+| **Prisma, SQLite, Prisma Postgres** | Persist shop profiles, waste logs, documents, research history, survey response snapshots, and spend reservations. SQLite supports local development. Prisma Postgres persists hosted data across deployments. |
+| **PDF.js** | Extracts selectable text from PDFs in the app’s server runtime. |
+| **Anthropic Claude** | Orchestrates live survey tool calls and can parse plain-language waste entries or generate action items. Local rules handle these text features in demo mode. Saved-evidence research runs locally. |
+| **Flashpoint MCP, viem, x402** | Flashpoint provides surveys, first-party invitations, and response analytics. The server signs wallet authentication with viem and uses x402 to authorize metered Flashpoint calls in USDC on Base. |
+| **Vercel and Node.js** | Vercel builds and hosts Next.js with the PostgreSQL Prisma schema. Node.js also runs the local app against the SQLite schema. |
+| **Vitest, Testing Library, Playwright** | Cover server logic, API routes, React interactions, and full browser workflows against isolated SQLite databases and mocked Flashpoint. |
+
+## Run locally
+
+Use **Node.js 24**. For a fresh checkout, the seeded demo needs no Clerk, Anthropic, or wallet credentials.
 
 ```bash
-npm run smoke              # ~$0.05 demographics
-npm run orchestrator_test  # live multi-tool run
+npm ci
+cp .env.example .env
+npm run db:push
+npm run db:seed
+TOMORROWS_TRAY_DEMO_MODE=1 MOCK_FLASHPOINT=1 npm run dev
 ```
 
-Artifacts: `artifacts/tools-list.json`, `artifacts/demographics.json`. Viz: `npm run viz` → [http://localhost:4173/viz/](http://localhost:4173/viz/).
+Open [localhost:3000](http://localhost:3000/). For owner sign-in locally, leave the demo switch off and add the Clerk keys from [`.env.example`](.env.example). Keep `MOCK_FLASHPOINT=1` if you want to sign in and use survey fixtures together. The [Vercel deployment guide](DEPLOY_VERCEL.md) covers Postgres setup and migrations.
 
-## Flashpoint notes
+```bash
+npm test
+npx playwright install chromium
+npm run test:e2e
+```
 
-Docs: [llms-full](https://docs.flashpoint.ai/llms-full.txt) · [quickstart](https://docs.flashpoint.ai/quickstart) · [auth](https://docs.flashpoint.ai/authentication) · [MCP](https://docs.flashpoint.ai/mcp-capabilities)
-
-MCP tools: `tool_survey`, `panel`, `demographics`, `presentation`, `chat`, `payment_confirmation`. Wallet agents pay USDC on Base via x402; confirm gates need `"confirm"` + same `conversation_id`.
+Live Flashpoint is opt-in. Publishing requires a funded wallet and an Anthropic key. Open research shows its 2.50 USDC approval cap before publishing. Pulse, email, and sync can incur tool charges, and the app reserves spend against an aggregate database budget. The [project spec](PROJECT_SPEC.md) records the original roadmap.
