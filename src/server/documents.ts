@@ -65,9 +65,10 @@ async function extractPdfText(bytes: Uint8Array<ArrayBuffer>) {
   }
 
   const { getDocument, PasswordException } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  // Resolve the installed assets at runtime so Next's bundler doesn't replace the path.
+  // Vercel traces the PDF.js module and assets, so resolve the module's path in the deployed function.
   const resolveFromApp = process.getBuiltinModule("module").createRequire(join(process.cwd(), "package.json")).resolve;
-  const pdfAssets = dirname(resolveFromApp("pdfjs-dist/package.json"));
+  const pdfModule = resolveFromApp("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfAssets = join(dirname(pdfModule), "..", "..");
   const task = getDocument({
     // PDF.js can take ownership of this buffer. Keep the original for storage.
     data: bytes.slice(),

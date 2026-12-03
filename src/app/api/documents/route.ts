@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "@/lib/log";
 import { DocumentInputError, listBusinessDocuments, saveBusinessDocument } from "@/server/documents";
 import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 
@@ -21,7 +22,12 @@ export async function POST(request: Request) {
     if (error instanceof DocumentInputError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    return ownerAccessResponse(error) ??
-      NextResponse.json({ error: "Could not save the document." }, { status: 500 });
+    const access = ownerAccessResponse(error);
+    if (access) return access;
+    log.error("documents", "Upload failed", {
+      name: error instanceof Error ? error.name : undefined,
+      code: error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined,
+    });
+    return NextResponse.json({ error: "Could not save the document." }, { status: 500 });
   }
 }
