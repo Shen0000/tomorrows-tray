@@ -1,10 +1,12 @@
+import { dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { prisma } from "./db";
 
 export const DOCUMENT_MAX_BYTES = 256 * 1024;
 const MULTIPART_MAX_BYTES = DOCUMENT_MAX_BYTES + 8 * 1024;
 const MAX_DOCUMENT_CHARS = 60_000;
-const DOCUMENT_FILE_NAME = /\.(txt|md|csv)$/i;
+const DOCUMENT_FILE_NAME = /\.(txt|md|csv|pdf)$/i;
+const PDF_MAX_PAGES = 20;
 const documentFields = z.object({
   title: z.string().trim().min(1).max(120),
   kind: z.enum(["SOP", "MENU", "OTHER"]),
@@ -57,11 +59,66 @@ async function readDocumentForm(request: Request): Promise<FormData> {
   }
 }
 
+async function extractPdfText(bytes: Uint8Array<ArrayBuffer>) {
+  if (!new TextDecoder("ascii").decode(bytes.subarray(0, 1024)).includes("%PDF-")) {
+    throw new DocumentInputError("Choose a valid PDF file.");
+  }
+
+  const { getDocument, PasswordException } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // Vercel traces the PDF.js module and assets, so resolve the module's path in the deployed function.
+  const resolveFromApp = process.getBuiltinModule("module").createRequire(join(process.cwd(), "package.json")).resolve;
+  const pdfModule = resolveFromApp("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfAssets = join(dirname(pdfModule), "..", "..");
+  const task = getDocument({
+    // PDF.js can take ownership of this buffer. Keep the original for storage.
+    data: bytes.slice(),
+    cMapUrl: join(pdfAssets, "cmaps") + sep,
+    standardFontDataUrl: join(pdfAssets, "standard_fonts") + sep,
+    useWorkerFetch: false,
+    useWasm: false,
+    enableXfa: false,
+    stopAtErrors: true,
+  });
+
+  try {
+    const pdf = await task.promise;
+    if (pdf.numPages > PDF_MAX_PAGES) {
+      throw new DocumentInputError(`The PDF must be ${PDF_MAX_PAGES} pages or fewer.`, 413);
+    }
+    const pages: string[] = [];
+    let chars = 0;
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const page = await pdf.getPage(pageNumber);
+      const { items } = await page.getTextContent();
+      const text = items.map((item) => "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : "").join("").trim();
+      page.cleanup();
+      if (!text) continue;
+      chars += text.length + (pages.length ? 1 : 0);
+      if (chars > MAX_DOCUMENT_CHARS) {
+        throw new DocumentInputError("The document must be 60,000 characters or fewer.", 413);
+      }
+      pages.push(text);
+    }
+    if (!pages.length) {
+      throw new DocumentInputError("This PDF has no selectable text. Upload a text-based PDF or a UTF-8 text file.");
+    }
+    return pages.join("\n");
+  } catch (error) {
+    if (error instanceof DocumentInputError) throw error;
+    if (error instanceof PasswordException) {
+      throw new DocumentInputError("Upload a PDF without password protection.");
+    }
+    throw new DocumentInputError("Could not read this PDF. Try exporting it again.");
+  } finally {
+    await task.destroy();
+  }
+}
+
 export async function saveBusinessDocument(shopId: string, request: Request) {
   const form = await readDocumentForm(request);
   const file = form.get("file");
   if (!(file instanceof File) || !DOCUMENT_FILE_NAME.test(file.name)) {
-    throw new DocumentInputError("Choose a .txt, .md, or .csv file.");
+    throw new DocumentInputError("Choose a .txt, .md, .csv, or .pdf file.");
   }
   if (file.size > DOCUMENT_MAX_BYTES) {
     throw new DocumentInputError("The file must be 256 KB or smaller.", 413);
@@ -75,10 +132,14 @@ export async function saveBusinessDocument(shopId: string, request: Request) {
 
   const fileBytes = new Uint8Array(await file.arrayBuffer());
   let textContent: string;
-  try {
-    textContent = new TextDecoder("utf-8", { fatal: true }).decode(fileBytes).trim();
-  } catch {
-    throw new DocumentInputError("The document must contain UTF-8 text.");
+  if (/\.pdf$/i.test(file.name)) {
+    textContent = await extractPdfText(fileBytes);
+  } else {
+    try {
+      textContent = new TextDecoder("utf-8", { fatal: true }).decode(fileBytes).trim();
+    } catch {
+      throw new DocumentInputError("The document must contain UTF-8 text.");
+    }
   }
   if (!textContent || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(textContent)) {
     throw new DocumentInputError("The document must contain readable text.");

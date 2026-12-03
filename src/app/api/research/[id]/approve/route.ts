@@ -3,8 +3,7 @@ import { log } from "@/lib/log";
 import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 import { approveResearchJob, ResearchUnavailableError } from "@/server/research/jobs";
 
-// Claude orchestrator + Flashpoint tool_survey (build + confirms) can run several minutes.
-export const maxDuration = 2000;
+export const maxDuration = 300;
 
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {

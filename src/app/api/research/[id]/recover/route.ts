@@ -4,7 +4,7 @@ import { log } from "@/lib/log";
 import { ownerAccessResponse, requireOwnedShop } from "@/server/ownerAccess";
 import { recoverResearchJob, ResearchUnavailableError } from "@/server/research/jobs";
 
-export const maxDuration = 2000;
+export const maxDuration = 300;
 
 const requestSchema = z.object({
   action: z.enum(["resume", "wallet_sync"]),

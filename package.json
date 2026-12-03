@@ -3,11 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
+    "build:vercel": "prisma generate --schema prisma/postgres/schema.prisma && next build",
     "start": "next start",
     "db:push": "prisma db push",
+    "db:migrate:vercel": "prisma migrate deploy --schema prisma/postgres/schema.prisma",
     "db:upgrade-phase1": "prisma generate && node --import tsx scripts/upgrade-phase1.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "rm -f prisma/dev.db prisma/dev.db-journal prisma/dev.db-wal && prisma db push && tsx prisma/seed.ts",
@@ -34,6 +39,7 @@
     "dotenv": "^16.4.7",
     "lucide-react": "^0.511.0",
     "next": "^15.3.3",
+    "pdfjs-dist": "6.5.438",
     "qrcode.react": "^4.2.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
