@@ -7,6 +7,7 @@ import type { SurveyHistoryItem, SurveyHistoryPage } from "@/lib/surveyTypes";
 
 type Props = {
   initialEmails: string[];
+  activeSurveyId?: string | null;
   onSent?: () => void;
 };
 
@@ -19,7 +20,7 @@ function splitEmails(raw: string): string[] {
   )];
 }
 
-export function MailingListPanel({ initialEmails, onSent }: Props) {
+export function MailingListPanel({ initialEmails, activeSurveyId, onSent }: Props) {
   const [raw, setRaw] = useState(initialEmails.join("\n"));
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -41,8 +42,10 @@ export function MailingListPanel({ initialEmails, onSent }: Props) {
     if (!response.ok) throw new Error(data.error ?? "Could not load surveys.");
     const sendable = data.surveys.filter((s) => s.publicLinkUrl);
     setSurveys(sendable);
-    setSurveyId((current) => current || sendable[0]?.surveyId || "");
-  }, []);
+    setSurveyId((current) => sendable.some(({ surveyId }) => surveyId === current)
+      ? current
+      : sendable.find(({ surveyId }) => surveyId === activeSurveyId)?.surveyId ?? sendable[0]?.surveyId ?? "");
+  }, [activeSurveyId]);
 
   useEffect(() => {
     void loadSurveys().catch((err) => {

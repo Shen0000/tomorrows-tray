@@ -1,33 +1,44 @@
 @import "tailwindcss";
 
 :root {
-  --ink: #0f1c1a;
-  --ink-muted: #3d524e;
-  --paper: #f3f7f5;
-  --paper-deep: #e2ebe7;
-  --teal: #0d7377;
-  --teal-bright: #14919b;
-  --teal-soft: #b8e0d8;
-  --accent: #c45c26;
-  --line: #c5d4cf;
-  --danger: #b42318;
-  --ok: #067a46;
+  --ink: #18241e;
+  --ink-muted: #66716b;
+  --oat: #f8f4ee;
+  --paper: #ffffff;
+  --paper-deep: #e4ece6;
+  --forest: #1f3a2e;
+  --forest-hover: #2e5242;
+  --sunrise: #e5a33b;
+  --sunrise-tint: #fbebd0;
+  --honey: #a66b14;
+  --terracotta: #c2553d;
+  --accent: #8d5b12;
+  --line: #e9e2d6;
+  --danger: #a33f2c;
+  --ok: #2e5242;
 }
 
 @theme inline {
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
   --color-paper: var(--paper);
+  --color-oat: var(--oat);
   --color-paper-deep: var(--paper-deep);
-  --color-teal: var(--teal);
-  --color-teal-bright: var(--teal-bright);
-  --color-teal-soft: var(--teal-soft);
+  --color-teal: var(--forest);
+  --color-teal-bright: var(--forest-hover);
+  --color-teal-soft: var(--paper-deep);
+  --color-forest: var(--forest);
+  --color-forest-hover: var(--forest-hover);
+  --color-sunrise: var(--sunrise);
+  --color-sunrise-tint: var(--sunrise-tint);
+  --color-honey: var(--honey);
+  --color-terracotta: var(--terracotta);
   --color-accent: var(--accent);
   --color-line: var(--line);
   --color-danger: var(--danger);
   --color-ok: var(--ok);
-  --font-display: "Fraunces", ui-serif, Georgia, serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
 html,
@@ -38,15 +49,34 @@ body {
 body {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-sans);
-  background:
-    radial-gradient(1200px 600px at 10% -10%, #d7efe9 0%, transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, #f0e4d8 0%, transparent 45%),
-    linear-gradient(180deg, #f7fbf9 0%, var(--paper) 40%, #eef5f2 100%);
-  background-attachment: fixed;
+  font-family: var(--font-dm-sans), system-ui, sans-serif;
+  background: var(--oat);
 }
 
 ::selection {
-  background: var(--teal-soft);
+  background: var(--sunrise-tint);
   color: var(--ink);
+}
+
+:where(a, button, select, input, textarea):focus-visible {
+  outline: 2px solid var(--forest-hover);
+  outline-offset: 3px;
+}
+
+.brand-mark {
+  aspect-ratio: 216 / 176;
+  background: url("/brand/tomorrows-tray-logo-suite.png") 25.49% 36.95% / 666.667% auto no-repeat;
+  mix-blend-mode: multiply;
+}
+
+.forest-panel :where(a, button):focus-visible {
+  outline-color: var(--sunrise);
+}
+
+.workspace-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  background: var(--paper);
+  padding: clamp(1.125rem, 3vw, 1.75rem);
 }

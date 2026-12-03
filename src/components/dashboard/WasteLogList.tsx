@@ -219,7 +219,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <div>
-              <span className="text-ink">{summarize(row)}</span>
+              <span className="font-medium text-ink">{summarize(row)}</span>
               <span className="ml-2 text-ink-muted">{formatTime(row.timeNoted, timezone)}</span>
             </div>
             <div className="flex gap-2">
@@ -260,7 +260,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
       <section className="space-y-2" aria-labelledby="today-logs-heading">
         <h2
           id="today-logs-heading"
-          className="font-[family-name:var(--font-fraunces)] text-2xl text-ink"
+          className="font-display text-2xl tracking-tight text-forest"
         >
           Today’s logs
         </h2>
@@ -269,7 +269,7 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
             {todayRows.map(renderRow)}
           </ul>
         ) : (
-          <p className="text-sm text-ink-muted">No waste logged yet today.</p>
+          <p className="rounded-xl border border-line bg-oat px-4 py-3 text-sm text-ink-muted">No waste logged yet today.</p>
         )}
       </section>
 
@@ -277,12 +277,12 @@ export function WasteLogList({ menuItems, timezone, todayLogs, onChanged }: Prop
         <div>
           <h2
             id="history-logs-heading"
-            className="font-[family-name:var(--font-fraunces)] text-2xl text-ink"
+            className="font-display text-2xl tracking-tight text-forest"
           >
             History
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            Last 14 shop days. Logs stay in the database; “today” just rolls over at local midnight ({timezone}).
+            Entries from the last 14 days in your shop&rsquo;s time zone.
           </p>
         </div>
         {historyDates.length === 0 ? (

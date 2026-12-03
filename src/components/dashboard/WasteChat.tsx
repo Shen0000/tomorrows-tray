@@ -53,17 +53,18 @@ export function WasteChat({ onLogged }: Props) {
       <div>
         <h2
           id="waste-chat-heading"
-          className="font-[family-name:var(--font-fraunces)] text-2xl text-ink"
+          className="font-display text-2xl tracking-tight text-forest"
         >
           Log in plain language
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Example: “sold out of croissants, leftover 6 matcha”. Claude formats the entries.
+          Add multiple items at once, like “Sold out of croissants, 6 matcha lattes left.”
         </p>
       </div>
 
       <textarea
-        className="min-h-24 w-full rounded-md border border-line bg-white/80 px-3 py-2 text-sm"
+        className="min-h-28 w-full rounded-xl border border-line bg-oat px-3 py-2.5 text-sm"
+        aria-label="Describe sellouts and leftovers"
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Describe today’s sellouts and leftovers…"
@@ -72,6 +73,7 @@ export function WasteChat({ onLogged }: Props) {
 
       <Button
         type="button"
+        variant="secondary"
         onClick={submit}
         disabled={pending || text.trim().length < 3}
         data-testid="waste-chat-submit"

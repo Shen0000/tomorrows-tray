@@ -37,8 +37,25 @@ test("claim page explains promos are disabled", async ({ page }) => {
   await expect(page.getByText(/Promos are disabled/i)).toBeVisible();
 });
 
-test("landing shows Tomorrow's Tray when logged out", async ({ page }) => {
-  // Demo mode redirects to dashboard; just ensure brand appears somewhere in the app shell.
+test("dashboard tabs support keyboard navigation on desktop and mobile", async ({ page }) => {
   await page.goto("/dashboard");
-  await expect(page.getByText(/Tomorrow.?s Tray/i).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Tomorrow’s Tray dashboard" })).toBeVisible();
+
+  const tabs = page.getByRole("tablist", { name: "Dashboard sections" });
+  const overview = tabs.getByRole("tab", { name: "Overview" });
+  const research = tabs.getByRole("tab", { name: "Research" });
+  const insights = tabs.getByRole("tab", { name: "Insights" });
+
+  await expect(tabs).toHaveAttribute("aria-orientation", "vertical");
+  await overview.focus();
+  await overview.press("ArrowDown");
+  await expect(research).toBeFocused();
+  await expect(page.getByRole("tabpanel", { name: "Research" })).toBeVisible();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(tabs).toHaveAttribute("aria-orientation", "horizontal");
+  await research.press("ArrowRight");
+  await expect(insights).toBeFocused();
+  await expect(page.getByRole("tabpanel", { name: "Insights" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });

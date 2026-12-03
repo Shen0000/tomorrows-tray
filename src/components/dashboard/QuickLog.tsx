@@ -55,20 +55,21 @@ export function QuickLog({ menuItems, onLogged }: Props) {
       <div>
         <h2
           id="quick-log-heading"
-          className="font-[family-name:var(--font-fraunces)] text-2xl text-ink"
+          tabIndex={-1}
+          className="scroll-mt-6 font-display text-2xl tracking-tight text-forest"
         >
           Quick log
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Item → status{status === "LEFTOVER" ? " → qty" : ""}. Capture unmet demand or surplus.
+          Pick an item and record whether it sold out or had leftovers.
         </p>
       </div>
 
-      <div className={`grid gap-3 ${status === "LEFTOVER" ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
-        <label className="block text-sm">
+      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3">
+        <label className="col-span-2 block text-sm">
           <span className="mb-1 block text-ink-muted">Item</span>
           <select
-            className="h-10 w-full rounded-md border border-line bg-white/80 px-3"
+            className="h-11 w-full rounded-xl border border-line bg-oat px-3"
             value={itemName}
             onChange={(e) => setItemName(e.target.value)}
             data-testid="quick-log-item"
@@ -81,18 +82,19 @@ export function QuickLog({ menuItems, onLogged }: Props) {
           </select>
         </label>
 
-        <fieldset className="text-sm">
+        <fieldset className={`min-w-0 text-sm ${status === "SOLD_OUT" ? "col-span-2" : ""}`}>
           <legend className="mb-1 text-ink-muted">Status</legend>
-          <div className="flex h-10 gap-2">
+          <div className="flex h-11 gap-1.5 rounded-xl bg-oat p-1">
             {STATUSES.map((s) => (
               <button
                 key={s.value}
                 type="button"
                 data-testid={`quick-log-status-${s.value}`}
-                className={`flex-1 rounded-md border px-2 text-sm transition-colors ${
+                aria-pressed={status === s.value}
+                className={`min-w-0 flex-1 rounded-lg px-1.5 text-xs font-semibold transition-colors sm:text-sm ${
                   status === s.value
-                    ? "border-teal bg-teal text-white"
-                    : "border-line bg-white/70 text-ink"
+                    ? "bg-forest text-white"
+                    : "text-ink-muted hover:bg-paper"
                 }`}
                 onClick={() => setStatus(s.value)}
               >
@@ -109,7 +111,7 @@ export function QuickLog({ menuItems, onLogged }: Props) {
               type="number"
               min={1}
               max={1000}
-              className="h-10 w-full rounded-md border border-line bg-white/80 px-3"
+              className="h-11 w-full rounded-xl border border-line bg-oat px-3"
               value={quantity}
               onChange={(e) => setQuantity(Number(e.target.value) || 1)}
               data-testid="quick-log-qty"
@@ -133,7 +135,7 @@ export function QuickLog({ menuItems, onLogged }: Props) {
         </p>
       ) : null}
       {ok ? (
-        <p className="text-sm text-ok" data-testid="quick-log-ok">
+        <p className="text-sm text-ok" role="status" data-testid="quick-log-ok">
           {ok}
         </p>
       ) : null}
